@@ -94,6 +94,9 @@ local DEFAULT_SETTINGS = {
     -- survives; this bounds how MANY, which is the half that keeps a series
     -- you are working through from thinning out behind you (0 = off).
     keep_newest_chapters = 3,
+    -- Pass over chapters whose number is not whole (12.5, 7.1) when picking next/previous, reading ahead, catching up
+    -- and listing a series' chapters. uchi/wholenum.
+    whole_chapters_only = false,
     footer_sync_indicator = true,
     -- Lists shown on the browser's home screen, each as its series' next unread chapters. "favorites" is
     -- Uchiyomi's built-in favourites; the rest are ids of the user's own lists. Names are kept so the

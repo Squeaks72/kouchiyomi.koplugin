@@ -122,6 +122,17 @@ function Menu:createMainMenu()
         keep_menu_open = true,
         sub_item_table_func = function() return self:hiddenLibrariesMenu() end,
     })
+    table.insert(items, {
+        text = _("Whole chapters only"),
+        help_text = _("Passes over chapters whose number is not whole -- 12.5, 7.1 and the like. Next and previous chapter, reading ahead, jumping to where Uchiyomi left off, the next unread chapter and a series' chapter list all skip them. Only this device changes: the chapters stay on the server and in your other Uchiyomi apps, and the server's own unread and new-chapter counts still include them. A fractional chapter you already have open or downloaded keeps working."),
+        checked_func = function() return p.settings.whole_chapters_only == true end,
+        keep_menu_open = true,
+        callback = function(tm)
+            p.settings.whole_chapters_only = not p.settings.whole_chapters_only
+            p:saveSettings()
+            if tm then tm:updateItems() end
+        end,
+    })
     table.insert(items, { text = _("Layout"), keep_menu_open = true, sub_item_table_func = function() return self:layoutMenu() end })
     table.insert(items, { text = _("Plugin update"), keep_menu_open = true, sub_item_table_func = function() return self:updateMenu() end })
     table.insert(items, {

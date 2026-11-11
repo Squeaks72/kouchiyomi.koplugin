@@ -12,6 +12,7 @@ local logger = require("logger")
 local Labels = require("uchi/labels")
 local Scope = require("uchi/scope")
 local Hidden = require("uchi/hidden")
+local Whole = require("uchi/wholenum")
 local SeriesActions = require("uchi/series_actions")
 
 -- When BookOrbit (bookorbit.koplugin) is installed, the browser is drawn
@@ -855,7 +856,7 @@ function UchiBrowser:showBooksInSeries(series, read_status)
             if not all then
                 all = {}
                 for _i, b in ipairs(self.plugin.api:get_all_series_books(series.id) or {}) do
-                    if filter[status_of(b)] then table.insert(all, b) end
+                    if filter[status_of(b)] and not Whole.skips(self.plugin.settings, b) then table.insert(all, b) end
                 end
             end
             local out = {}
@@ -863,7 +864,7 @@ function UchiBrowser:showBooksInSeries(series, read_status)
             return { content = out, totalPages = math.max(1, math.ceil(#all / size)), totalElements = #all }
         end
     else
-        fetch = function(page, size) return self.plugin.api:get_series_books(series.id, page, size) end
+        fetch = function(page, size) return Whole.filter(self.plugin.settings, self.plugin.api:get_series_books(series.id, page, size)) end
     end
     self:_loadCatalog{
         title = title,

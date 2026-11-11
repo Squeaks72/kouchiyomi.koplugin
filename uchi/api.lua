@@ -468,10 +468,20 @@ end
 
 --- The chapter after this one, or nil (404) when it is the last.
 function UchiyomiAPI:get_next_book(book_id)
-    local res, err, code = self:request("/api/books/" .. escape(book_id) .. "/next")
-    if not res then return nil, err, code end
-    if type(res) == "table" and res.id then return res end
-    if type(res) == "table" and type(res.next) == "table" then return res.next end
+    local at = book_id
+    -- With "whole chapters only" a fractional answer is asked past; the cap is a guard against a loop, not a limit
+    -- anyone meets (a run of 50 half-chapters in a row).
+    for _step = 1, 50 do
+        local res, err, code = self:request("/api/books/" .. escape(at) .. "/next")
+        if not res then return nil, err, code end
+        local nxt
+        if type(res) == "table" and res.id then nxt = res
+        elseif type(res) == "table" and type(res.next) == "table" then nxt = res.next end
+        if not nxt then return nil end
+        if not Whole.skips(self.settings, nxt) then return nxt end
+        at = nxt.id
+        if not at then return nil end
+    end
     return nil
 end
 
@@ -479,6 +489,8 @@ end
 -- a neighbour. Big enough that most series are one request, small enough that
 -- One Piece does not pull a megabyte of JSON onto a Kobo.
 local SERIES_PAGE_SIZE = 100
+
+local Whole = require("uchi/wholenum")
 
 local function chapter_number(book)
     if type(book) ~= "table" then return nil end
@@ -489,14 +501,14 @@ end
 --- The entry before `book_id` in an ordered chapter list. Returns the chapter
 -- (nil when `book_id` is the first one) plus whether `book_id` was in the list
 -- at all, which is what tells "there is nothing before it" from "look further".
-local function preceding(list, book_id)
+local function preceding(list, book_id, skip)
     local prev
     for _i, b in ipairs(list or {}) do
         if tostring(b.id) == tostring(book_id) then return prev, true end
         -- A tombstone is listed but has no pages behind it (lib/chapterCleanup),
         -- so it is not a chapter to go back to -- the server's own /next skips
         -- these the same way.
-        if not b.pruned then prev = b end
+        if not b.pruned and not (skip and skip(b)) then prev = b end
     end
     return nil, false
 end
@@ -520,6 +532,7 @@ function UchiyomiAPI:get_previous_book(book_id)
     end
     local series_id = book.seriesId
     local number = chapter_number(book)
+    local function skip(b) return Whole.skips(self.settings, b) end
 
     local pages = {}
     local function fetch(p)
@@ -557,7 +570,7 @@ function UchiyomiAPI:get_previous_book(book_id)
     local window = {}
     for _i, b in ipairs(fetch(page - 1) or {}) do table.insert(window, b) end
     for _i, b in ipairs(fetch(page) or {}) do table.insert(window, b) end
-    local prev, found = preceding(window, book_id)
+    local prev, found = preceding(window, book_id, skip)
     if found then return prev end
 
     -- Not where the numbers said it would be: two files can share a chapter
@@ -565,7 +578,7 @@ function UchiyomiAPI:get_previous_book(book_id)
     -- file name we do not have here. Rare and worth one slow walk of the series.
     local all = self:get_all_series_books(series_id)
     if type(all) ~= "table" then return nil, "chapter not found in its series" end
-    prev, found = preceding(all, book_id)
+    prev, found = preceding(all, book_id, skip)
     if not found then return nil, "chapter not found in its series" end
     return prev
 end
@@ -614,13 +627,15 @@ function UchiyomiAPI:get_series_position(series_id, current)
             local n = chapter_number(b)
             if floor and n and n < floor then return nil, "nothing ahead" end
             local rp = b.readProgress
-            if type(rp) == "table" and (rp.completed or (tonumber(rp.page) or 0) > 0) then
+            if Whole.skips(self.settings, b) then
+                -- passed over: neither where the reader is nor somewhere to land
+            elseif type(rp) == "table" and (rp.completed or (tonumber(rp.page) or 0) > 0) then
                 if not rp.completed and not b.pruned then return b, "furthest" end
                 if above then return above, "next after furthest" end
                 if b.pruned then return nil, "series finished" end
                 return b, "series finished"
             end
-            if not b.pruned then above = b end
+            if not b.pruned and not Whole.skips(self.settings, b) then above = b end
         end
         if res.last == nil or res.last == true or #content == 0 then break end
         page = page + 1

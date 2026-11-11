@@ -14,6 +14,7 @@ local Sidecar = require("uchi/sidecar")
 local Adult = require("uchi/adult")
 local Labels = require("uchi/labels")
 local ChapterEnd = require("uchi/chapter_end")
+local Whole = require("uchi/wholenum")
 local FFIUtil = require("ffi/util")
 
 local Sync = {}
@@ -847,7 +848,7 @@ function Sync:getNextUnreadBook(series)
             local content = res.content or res
             for _i, b in ipairs(content) do
                 local rp = b.readProgress
-                if not (type(rp) == "table" and rp.completed) then return b end
+                if not (type(rp) == "table" and rp.completed) and not Whole.skips(self.plugin.settings, b) then return b end
             end
             if res.last == true or #content < size then return nil end
         end

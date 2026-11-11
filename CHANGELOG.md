@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.33.0 — 2026-11-11
+- **Whole chapters only.** Tools > Uchiyomi > Whole chapters only: chapters numbered 12.5, 7.1 and the like are passed
+  over. Next and previous chapter, reading ahead, "Jump to where Uchiyomi left off", the next unread chapter and a
+  series' chapter list all skip them. Nothing changes on the server or in your other Uchiyomi apps (and the server's
+  own unread and new-chapter counts still include them). A fractional chapter that is already open or downloaded keeps
+  working. Off by default.
+
 ## 0.32.0 — 2026-11-06
 - **Hide libraries on this device.** Tools > Uchiyomi > Hidden libraries: tick a library and it is left out of search, All
   series, Recently updated, the Libraries list, Keep reading and the rest of the home screen, favourites, your lists,
