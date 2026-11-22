@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.34.1 — 2026-11-22
+- Fixed: reaching the end of a chapter failed with "attempt to index global 'Whole'" (from 0.33.0), so the next-chapter
+  prompt never came up.
+
 ## 0.34.0 — 2026-11-22
 - **"Uchiyomi is further ahead" now looks and works like BookOrbit's progress prompt.** When you open a chapter and
   Uchiyomi has you further on, a sheet comes up over the page: the series cover, a chip saying so, a card with both

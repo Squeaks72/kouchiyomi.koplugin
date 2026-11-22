@@ -13,6 +13,7 @@
     locally (core/zip.lua).
 --]]
 
+local Whole = require("uchi/wholenum")
 local http = require("socket.http")
 local https = require("ssl.https")
 local ltn12 = require("ltn12")
@@ -490,7 +491,6 @@ end
 -- One Piece does not pull a megabyte of JSON onto a Kobo.
 local SERIES_PAGE_SIZE = 100
 
-local Whole = require("uchi/wholenum")
 
 local function chapter_number(book)
     if type(book) ~= "table" then return nil end
