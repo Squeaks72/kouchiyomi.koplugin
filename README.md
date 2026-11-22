@@ -59,6 +59,12 @@ Davis), reworked for Uchiyomi's native API.
 - **Server → device**: "Pull Uchiyomi state into downloaded chapters" (also
   runs automatically when Wi-Fi connects) copies progress and bookmarks into
   every downloaded chapter that is not currently open.
+- **Further ahead elsewhere**: opening a chapter when Uchiyomi has you further
+  on (a later page, or — the usual case with manga — a later chapter) brings up
+  the same progress sheet BookOrbit uses: both places by chapter and page, the
+  device and time of the other one, how many chapters ahead it is and whether it
+  will be downloaded or streamed, and Jump / Stay. Plain dialogs without
+  BookOrbit installed.
 - **Next chapter**: turning past the last page marks the chapter finished
   (in KOReader and on Uchiyomi) and shows one chapter-end dialog: the next
   chapter, its cover and whether it is ready, downloading or missing, with

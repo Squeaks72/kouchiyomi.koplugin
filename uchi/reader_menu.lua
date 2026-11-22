@@ -198,6 +198,11 @@ function ReaderMenu.chapterItems(plugin, ctx)
     end
 
     items[#items + 1] = header(_("This chapter"))
+    -- BookOrbit's icon sheet offers Jump when the server is ahead; this is that question, asked of the whole
+    -- series, so a later chapter read on another device is found too (uchi/progress_sheet shows the answer).
+    items[#items + 1] = row(_("Jump to where Uchiyomi left off"), function()
+        UIManager:nextTick(function() plugin.sync:promptSeriesCatchUp(ui, true) end)
+    end)
     items[#items + 1] = row(_("Previous chapter"), function()
         local ok, why = plugin.sync:openPreviousChapter(ui)
         if ok == false then plugin:notify(T(_("No previous chapter: %1"), tostring(why or "?")), "info") end

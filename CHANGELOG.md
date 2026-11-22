@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.34.0 — 2026-11-22
+- **"Uchiyomi is further ahead" now looks and works like BookOrbit's progress prompt.** When you open a chapter and
+  Uchiyomi has you further on, a sheet comes up over the page: the series cover, a chip saying so, a card with both
+  places (this device and Uchiyomi, with the device it was read on and how long ago, e.g. "Ch. 17, page 3 of 22,
+  Pixel 8, 2 h ago"), **Jump to Ch. 17** and **Stay here**, and the setting that asked one tap away. Closing it any
+  other way counts as Stay, as in BookOrbit.
+- Made for manga, where the other place is usually **a different chapter**, not a later page: both places are named by
+  chapter and page, the button names the chapter it opens, and a note says how far on it is and how it will open ("5
+  chapters ahead. It is not on this device yet and will be downloaded." / "will be streamed" / "is on this device").
+  The same sheet answers a later page within the open chapter ("Jump to page 14").
+- After a silent jump to Uchiyomi's page, a toast says where you are now ("Now at page 14, from Uchiyomi").
+- The Uchiyomi icon's sheet while reading has **Jump to where Uchiyomi left off**; asked by hand in the chapter
+  Uchiyomi is already on, it checks that chapter's page instead of just saying so.
+- Without BookOrbit installed the plain KOReader dialogs are used, as before.
+
 ## 0.33.0 — 2026-11-11
 - **Whole chapters only.** Tools > Uchiyomi > Whole chapters only: chapters numbered 12.5, 7.1 and the like are passed
   over. Next and previous chapter, reading ahead, "Jump to where Uchiyomi left off", the next unread chapter and a

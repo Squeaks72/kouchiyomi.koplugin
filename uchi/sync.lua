@@ -312,6 +312,15 @@ function Sync:markOpenDocComplete(ui)
     end
 end
 
+--- How to name where the server is: "Ch. 12, page 8 of 20".
+local function position_label(i18n, book, page, total)
+    local _, T = i18n._, i18n.T
+    local label = Labels.chapter(book)
+    if not page then return label end
+    if total and total > 0 then return T(_("%1, page %2 of %3"), label, page, total) end
+    return T(_("%1, page %2"), label, page)
+end
+
 --- Pull server progress for the open document and reconcile with the local
 -- position according to the configured strategies. `prefetched` is the book
 -- DTO when the caller already has it (syncOnOpen asks the server once and
@@ -329,12 +338,13 @@ function Sync:pullProgress(ui, is_manual, prefetched)
     end
 
     local function do_pull()
-        local progress, err
+        local progress, err, prefetched_book
         if type(prefetched) == "table" and tostring(prefetched.id) == tostring(book_id) then
             progress = prefetched.readProgress or false
+            prefetched_book = prefetched
             prefetched = nil   -- a retry (offline, then Wi-Fi) asks for itself
         else
-            progress, err = self.plugin.api:get_read_progress(book_id)
+            progress, err, prefetched_book = self.plugin.api:get_read_progress(book_id)
         end
         if progress == nil then
             if is_manual then self.plugin:notify(T(_("Could not fetch progress: %1"), tostring(err)), "error") end
@@ -370,16 +380,48 @@ function Sync:pullProgress(ui, is_manual, prefetched)
         if strategy == "silent" then
             UIManager:broadcastEvent(Event:new("GotoPage", remote))
             self.plugin.last_pushed_page = remote
-            if is_manual then self.plugin:notify(T(_("Jumped to page %1"), remote), "info") end
+            -- As BookOrbit does after following the server silently: say where the page went.
+            require("uchi/progress_sheet").toast(self.plugin, T(_("Now at page %1, from Uchiyomi"), remote))
         else
-            local ConfirmBox = require("ui/widget/confirmbox")
-            UIManager:show(ConfirmBox:new{
-                text = text,
-                ok_callback = function()
-                    UIManager:broadcastEvent(Event:new("GotoPage", remote))
-                    self.plugin.last_pushed_page = remote
+            local function jump()
+                UIManager:broadcastEvent(Event:new("GotoPage", remote))
+                self.plugin.last_pushed_page = remote
+                require("uchi/progress_sheet").toast(self.plugin, T(_("Now at page %1"), remote))
+            end
+            if Sync.pull_dialog and UIManager:isWidgetShown(Sync.pull_dialog) then return true end
+            -- BookOrbit's progress sheet when it is installed (uchi/progress_sheet), else a ConfirmBox.
+            local book = type(prefetched_book) == "table" and prefetched_book or nil
+            local chapter = book and Labels.chapter(book) or nil
+            local function at(page)
+                return chapter and position_label(self.plugin.i18n, book, page, total) or T(_("page %1 of %2"), page, total)
+            end
+            local api = self.plugin.api
+            local series_id = self:getSeriesIdForDoc(filepath, book)
+            Sync.pull_dialog = require("uchi/progress_sheet").show(self.plugin, {
+                title = (book and book.seriesTitle) or chapter or _("This chapter"),
+                sub = book and Labels.subtitle(book, book.seriesTitle) or nil,
+                cover = series_id and require("uchi/cache").existingCoverPath("series", series_id) or nil,
+                here = at(cur),
+                there = at(remote),
+                fetch_seen = function()
+                    local was_fast, was_dead = api.fast, api.fast_dead
+                    api.fast, api.fast_dead = true, false
+                    local ok, seen = pcall(api.get_position_seen, api, book_id)
+                    api.fast, api.fast_dead = was_fast, was_dead
+                    return ok and seen or nil
                 end,
+                chip = _("Uchiyomi is further ahead"),
+                jump_label = T(_("Jump to page %1"), remote),
+                setting_label = _("When Uchiyomi is further ahead"),
+                setting_value = self:strategyLabel(strategy),
+                on_jump = jump,
+                on_settings = function() self:openProgressSettings() end,
             })
+            if not Sync.pull_dialog then
+                local ConfirmBox = require("ui/widget/confirmbox")
+                Sync.pull_dialog = ConfirmBox:new{ text = text, ok_text = _("Jump"), cancel_text = _("Stay here"), ok_callback = jump }
+                UIManager:show(Sync.pull_dialog)
+            end
         end
         return true
     end
@@ -409,15 +451,6 @@ function Sync:getSeriesIdForDoc(filepath, book)
     if sid then return sid end
     local cm = Sidecar.loadCustomMetadata(filepath)
     return cm and cm.uchiyomi_series_id or nil
-end
-
---- How to name where the server is: "Ch. 12, page 8 of 20".
-local function position_label(i18n, book, page, total)
-    local _, T = i18n._, i18n.T
-    local label = Labels.chapter(book)
-    if not page then return label end
-    if total and total > 0 then return T(_("%1, page %2 of %3"), label, page, total) end
-    return T(_("%1, page %2"), label, page)
 end
 
 --[[
@@ -487,8 +520,8 @@ function Sync:promptSeriesCatchUp(ui, is_manual, current_book)
         return decline(source or "no position")
     end
     if tostring(target.id) == tostring(book_id) then
-        -- The chapter that is already open: its page is pullProgress's job.
-        if is_manual then self.plugin:notify(_("This is the chapter Uchiyomi is on."), "info") end
+        -- The chapter that is already open: its page is pullProgress's job, asked by hand too.
+        if is_manual then self:pullProgress(ui, true, current_book) end
         return decline("same chapter")
     end
     local API = require("uchi/api")
@@ -552,29 +585,101 @@ function Sync:promptSeriesCatchUp(ui, is_manual, current_book)
     -- Opening a chapter and Wi-Fi coming up can both ask; one dialog answers both.
     if Sync.catchup_dialog and UIManager:isWidgetShown(Sync.catchup_dialog) then return true end
 
+    local function went()
+        self.plugin.last_catchup = "offered " .. where .. "; went there"
+        go()
+    end
+    local function stayed()
+        Sync.catchup_declined[declined_key] = true
+        self.plugin.last_catchup = "offered " .. where .. "; stayed here"
+        -- Staying means staying: no second "further along" prompt for a
+        -- page of this chapter.
+    end
+    local how
+    if on_device then how = _("It is on this device.")
+    elseif self.plugin:openModeFor(target) == "stream" then how = _("It will be streamed.")
+    else how = _("It is not on this device yet and will be downloaded.") end
+
+    -- BookOrbit's progress sheet when it is installed (uchi/progress_sheet).
+    local here_book = type(current_book) == "table" and current_book.id and current_book or nil
+    local here_label
+    if type(current_book) == "table" and current_book.metadata then
+        here_label = position_label(self.plugin.i18n, current_book, current_page(ui), page_count(ui))
+    else
+        here_label = T(_("page %1 of %2"), current_page(ui), page_count(ui))
+    end
+    local ahead = Sync.chaptersAhead(target, current_book)
+    local note = ahead and T(ahead == 1 and _("1 chapter ahead. %2") or _("%1 chapters ahead. %2"), ahead, how) or how
+    local series_title = target.seriesTitle or (here_book and here_book.seriesTitle)
+    local api = self.plugin.api
+    local sheet = require("uchi/progress_sheet").show(self.plugin, {
+        title = series_title or Labels.chapter(target),
+        sub = here_book and Labels.subtitle(here_book, series_title) or nil,
+        cover = require("uchi/cache").existingCoverPath("series", series_id),
+        here = here_label,
+        there = where,
+        fetch_seen = function()
+            local was_fast, was_dead = api.fast, api.fast_dead
+            api.fast, api.fast_dead = true, false
+            local ok, seen = pcall(api.get_position_seen, api, target.id)
+            api.fast, api.fast_dead = was_fast, was_dead
+            return ok and seen or nil
+        end,
+        chip = _("Uchiyomi is on a later chapter"),
+        jump_label = T(_("Jump to %1"), Labels.chapter(target)),
+        note = note,
+        setting_label = _("When Uchiyomi is on a later chapter"),
+        setting_value = self:strategyLabel(strategy),
+        on_jump = went,
+        on_stay = stayed,
+        on_settings = function() self:openProgressSettings() end,
+    })
+    if sheet then
+        Sync.catchup_dialog = sheet
+        return true
+    end
+
     local ConfirmBox = require("ui/widget/confirmbox")
     local text = T(_("Uchiyomi is further along in this series:\n%1\n\nGo there?"), where)
-    if not on_device then
-        text = text .. "\n\n" .. (self.plugin:openModeFor(target) == "stream"
-            and _("It will be streamed.") or _("It is not on this device yet and will be downloaded."))
-    end
+    if not on_device then text = text .. "\n\n" .. how end
     Sync.catchup_dialog = ConfirmBox:new{
         text = text,
         ok_text = _("Go there"),
         cancel_text = _("Stay here"),
-        ok_callback = function()
-            self.plugin.last_catchup = "offered " .. where .. "; went there"
-            go()
-        end,
-        cancel_callback = function()
-            Sync.catchup_declined[declined_key] = true
-            self.plugin.last_catchup = "offered " .. where .. "; stayed here"
-            -- Staying means staying: no second "further along" prompt for a
-            -- page of this chapter.
-        end,
+        ok_callback = went,
+        cancel_callback = stayed,
     }
     UIManager:show(Sync.catchup_dialog)
     return true
+end
+
+--- How many chapters `target` is past `current`, by whole chapter numbers (12 -> 17 is 5), or nil when the numbers
+-- cannot say (missing, or not ahead). Extras like 16.5 are not counted: it is "about how far", for the sheet's note.
+function Sync.chaptersAhead(target, current)
+    local function n(b)
+        local m = type(b) == "table" and b.metadata
+        return m and tonumber(m.numberSort or m.number) or nil
+    end
+    local a, b = n(target), n(current)
+    if not a or not b then return nil end
+    local d = math.floor(a) - math.floor(b)
+    if d < 1 then return nil end
+    return d
+end
+
+--- "Ask" / "Jump silently" / "Ignore", for the sheet's settings row.
+function Sync:strategyLabel(strategy)
+    local _ = self.plugin.i18n._
+    if strategy == "silent" then return _("Jump silently") end
+    if strategy == "disable" then return _("Ignore") end
+    return _("Ask")
+end
+
+--- The progress-sync settings on their own, for the sheet's settings row.
+function Sync:openProgressSettings()
+    local p = self.plugin
+    if not (p.menu and p.menu.syncMenu) then return end
+    require("uchi/settings_sheet").openItems(p, { title = p.i18n._("Progress sync"), items = p.menu:syncMenu() })
 end
 
 --- The whole progress question, for a chapter just opened or for Wi-Fi coming up

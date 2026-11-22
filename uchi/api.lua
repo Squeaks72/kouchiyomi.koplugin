@@ -679,6 +679,44 @@ function UchiyomiAPI:get_home()
     return self:request(self:listing("/api/home"))
 end
 
+--- When, and on which device, `book_id` was last read: { at = epoch seconds, device = name } with either part nil.
+-- For the progress sheet's "Uchiyomi" line ("Ch. 17, page 3 of 22, Pixel 8, 2 h ago"). /api/home's onDeck rows carry
+-- `lastDevice` { name, at } (only for events that named a device, which the Kobo's own pushes do not), and
+-- /api/history rows carry `created_at` for everything else. Both are listings, so an 18+ chapter is in neither and
+-- comes back empty: the sheet just leaves the words out. Best effort, never an error.
+function UchiyomiAPI:get_position_seen(book_id)
+    if not book_id then return {} end
+    local id = tostring(book_id)
+    local home = self:get_home()
+    if type(home) == "table" and type(home.onDeck) == "table" then
+        for _i, b in ipairs(home.onDeck) do
+            if tostring(b.id) == id and type(b.lastDevice) == "table" then
+                return { at = UchiyomiAPI.parse_iso(b.lastDevice.at), device = b.lastDevice.name }
+            end
+        end
+    end
+    local hist = self:get_history(50)
+    local rows = type(hist) == "table" and (hist.content or hist) or {}
+    for _i, r in ipairs(rows) do
+        if type(r) == "table" and tostring(r.book_id) == id then return { at = UchiyomiAPI.parse_iso(r.created_at) } end
+    end
+    return {}
+end
+
+--- "2026-11-22T10:15:30.123Z" (UTC, as the server writes it) to epoch seconds, or nil.
+function UchiyomiAPI.parse_iso(s)
+    if type(s) ~= "string" then return nil end
+    local y, mo, d, h, mi, sec = s:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)[T ](%d%d):(%d%d):(%d%d)")
+    if not y then return nil end
+    local t = os.time{ year = tonumber(y), month = tonumber(mo), day = tonumber(d), hour = tonumber(h), min = tonumber(mi), sec = tonumber(sec), isdst = false }
+    if not t then return nil end
+    -- os.time read those fields as local time; shift by this zone's offset from UTC.
+    local now = os.time()
+    local utc = os.date("!*t", now)
+    utc.isdst = false
+    return t + (now - os.time(utc))
+end
+
 --- The caller's own lists: { content = { { id=, name=, item_count= } } }. The built-in "favorites" list
 -- is not among them, but answers to the same id below.
 function UchiyomiAPI:get_collections()
