@@ -929,10 +929,9 @@ end
 function Sync.usableChapter(path, deep)
     if not path then return false end
     local lfs = require("libs/libkoreader-lfs")
-    local attr = lfs.attributes(path)
-    if not attr or attr.mode ~= "file" then return false end
+    if lfs.attributes(path, "mode") ~= "file" then return false end
     local bad
-    if (attr.size or 0) == 0 then
+    if tonumber(lfs.attributes(path, "size")) == 0 then
         bad = "empty file"
     elseif deep and path:lower():match("%.cbz$") then
         local ok, msg = require("uchi/zip").verify(path)

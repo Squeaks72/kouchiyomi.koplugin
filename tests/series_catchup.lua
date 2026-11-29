@@ -16,7 +16,12 @@ local stubs = {
     ["ui/uimanager"] = UIManager,
     ["ui/network/manager"] = { isOnline = function() return true end },
     ["ui/widget/confirmbox"] = { new = function(_self, o) return o end },
-    ["libs/libkoreader-lfs"] = { attributes = function() return "file" end },
+    -- every chapter asked about is on the device and whole
+    ["libs/libkoreader-lfs"] = { attributes = function(_p, key)
+        if key == "size" then return 1000 end
+        if key == "mode" or key == nil then return key == nil and { mode = "file", size = 1000 } or "file" end
+    end },
+    ["uchi/zip"] = { verify = function() return true, "stub" end },
     ["apps/filemanager/filemanagerutil"] = { openFile = function(_ui, path) table.insert(opened, path) end },
 }
 local dummy = setmetatable({}, { __index = function() return function() end end, __call = function() return {} end })
