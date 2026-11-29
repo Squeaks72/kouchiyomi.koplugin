@@ -1082,7 +1082,7 @@ function Sync:downloadBook(book, series_title, on_success, on_failure, series)
                 UIManager:show(msg)
                 UIManager:forceRePaint()
             end
-        end)
+        end, { no_join = book.__no_join })
         UIManager:close(msg)
         if ok then
             self:_finishDownload(book, series_title, series, local_path, tmp_path, false)

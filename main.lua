@@ -215,6 +215,9 @@ function Plugin:init()
     pcall(require("uchi/history").collapse, self)
     pcall(self.sync.sweepAvifDownloads, self.sync)
     pcall(require("uchi/bookorbit_widget").install, self)
+    -- A chapter that would not open: catch why (uchi/openguard), and offer the ways out once back in the file manager.
+    pcall(require("uchi/openguard").install)
+    pcall(require("uchi/openguard").offer, self)
     logger.info("kouchiyomi: initialised")
 end
 

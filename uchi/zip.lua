@@ -135,4 +135,73 @@ function Zip:abort()
     os.remove(self.tmp)
 end
 
+local function rd16(s, i) local a, b = s:byte(i, i + 1); return a + b * 256 end
+local function rd32(s, i) local a, b, c, d = s:byte(i, i + 3); return a + b * 256 + c * 65536 + d * 16777216 end
+
+--[[
+    Check that a CBZ is a whole zip: the end record is there, the central directory it points at is inside the file,
+    and every entry it lists starts with a local header and ends inside the file. Nothing is decompressed, so this is
+    a few small reads even on a Kobo. Returns ok, summary, details where details = { size, entries = {{name, size}} }.
+    `ok` false means KOReader's engine would most likely refuse the file (truncated, not a zip at all, ...).
+--]]
+function Zip.verify(path)
+    local f, err = io.open(path, "rb")
+    if not f then return false, "cannot open: " .. tostring(err), { size = 0, entries = {} } end
+    local size = f:seek("end") or 0
+    local details = { size = size, entries = {} }
+    local function done(ok, msg) f:close(); return ok, msg, details end
+    if size < 22 then return done(false, "file is " .. size .. " bytes, too small to be a zip") end
+    f:seek("set", 0)
+    local head = f:read(4) or ""
+    if head ~= "PK\3\4" and head ~= "PK\5\6" then
+        local shown = head:gsub("[^%g ]", "?")
+        return done(false, "not a zip (starts with '" .. shown .. "')")
+    end
+    local tail_len = math.min(size, 65557)
+    f:seek("set", size - tail_len)
+    local tail = f:read(tail_len) or ""
+    local eocd
+    for i = #tail - 21, 1, -1 do
+        if tail:byte(i) == 0x50 and tail:sub(i, i + 3) == "PK\5\6" then eocd = i; break end
+    end
+    if not eocd then return done(false, "no end-of-archive record: the file is cut short (" .. size .. " bytes)") end
+    local count = rd16(tail, eocd + 10)
+    local cd_size, cd_start = rd32(tail, eocd + 12), rd32(tail, eocd + 16)
+    details.listed = count
+    if cd_start + cd_size > size then
+        return done(false, string.format("central directory (%d+%d) runs past the end of the file (%d)", cd_start, cd_size, size))
+    end
+    f:seek("set", cd_start)
+    local cd = f:read(cd_size) or ""
+    local pos, problems = 1, {}
+    for n = 1, count do
+        if cd:sub(pos, pos + 3) ~= "PK\1\2" then
+            table.insert(problems, "directory entry " .. n .. " is damaged")
+            break
+        end
+        local csize = rd32(cd, pos + 20)
+        local name_len, extra_len, comment_len = rd16(cd, pos + 28), rd16(cd, pos + 30), rd16(cd, pos + 32)
+        local offset = rd32(cd, pos + 42)
+        local name = cd:sub(pos + 46, pos + 45 + name_len)
+        table.insert(details.entries, { name = name, size = csize })
+        f:seek("set", offset)
+        local lh = f:read(30) or ""
+        if lh:sub(1, 4) ~= "PK\3\4" then
+            table.insert(problems, name .. ": no local header at " .. offset)
+        else
+            local data_end = offset + 30 + rd16(lh, 27) + rd16(lh, 29) + csize
+            if data_end > size then table.insert(problems, name .. ": data runs past the end of the file") end
+        end
+        pos = pos + 46 + name_len + extra_len + comment_len
+    end
+    if #problems > 0 then return done(false, table.concat(problems, "; ")) end
+    local images = 0
+    for _i, e in ipairs(details.entries) do
+        if e.name:lower():match("%.[a-z]+$") and not e.name:lower():match("%.xml$") then images = images + 1 end
+    end
+    details.images = images
+    if images == 0 then return done(false, "a valid zip, but it holds no pages") end
+    return done(true, string.format("valid zip, %d pages, %d bytes", images, size))
+end
+
 return Zip

@@ -26,6 +26,9 @@ cd /path/to/kouchiyomi.koplugin && lua5.1 tests/sleepscreen.lua
 cd /path/to/kouchiyomi.koplugin && lua5.1 tests/menu_pin.lua
 ```
 
+`tests/zip_verify.lua` (the CBZ check behind the chapter-rescue dialog) needs LuaJIT for the `bit` library:
+`KOUCHIYOMI_DIR=. /path/to/koreader/luajit tests/zip_verify.lua`.
+
 The rest run with KOReader's own LuaJIT from an extracted KOReader install (the
 Linux AppImage works: `./koreader.AppImage --appimage-extract`), against a live
 Uchiyomi server. They create and remove bookmarks and a silent no-op progress

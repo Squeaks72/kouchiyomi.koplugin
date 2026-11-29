@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.35.0 — 2026-11-28
+- **"Chapter won't open" rescue.** KOReader says "No reader engine for this file or invalid file" both when the file
+  is broken and when anything crashes while the reader is opening, and the real reason only goes to crash.log. Now,
+  when one of your Uchiyomi chapters fails to open, the reason is caught (the error and where it happened, or the
+  reading engine's own complaint), and when you are back in the file browser a dialog says what went wrong, checks
+  whether the file is a whole zip, and offers:
+  - **Send report to Uchiyomi**: the error, the file check, the chapter's settings, the plugin's diagnostics and the
+    end of crash.log, saved as notes on the series (each starts with "[kouchiyomi report"), so it can be read on the
+    server without plugging the Kobo in;
+  - **Download again**, or **Download without joining spreads** (the server's file as it is, the two halves of a
+    split spread as two pages), opening the chapter when it lands;
+  - **Stream it**, **Details** (the full report on screen), **Forget it**.
+  The same dialog is under Tools > Uchiyomi > Chapter won't open..., for the last failure, or the chapter that is
+  open when there is none.
+
 ## 0.34.1 — 2026-11-22
 - Fixed: reaching the end of a chapter failed with "attempt to index global 'Whole'" (from 0.33.0), so the next-chapter
   prompt never came up.

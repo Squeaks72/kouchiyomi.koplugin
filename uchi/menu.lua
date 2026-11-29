@@ -143,6 +143,12 @@ function Menu:createMainMenu()
             UIManager:show(TextViewer:new{ title = _("Uchiyomi diagnostics"), text = p:diagnosticsText() })
         end,
     })
+    table.insert(items, {
+        text = _("Chapter won't open..."),
+        help_text = _("For a chapter that KOReader says it cannot open (\"No reader engine for this file or invalid file\"). Shows why it failed, checks the file, and offers to send a report to Uchiyomi (as notes on the series), download the chapter again, download it without joining its split spreads, or stream it. With no failure on record, it reports on the chapter that is open."),
+        keep_menu_open = true,
+        callback = function() require("uchi/openguard").reportFromMenu(p) end,
+    })
     -- A caller that hands these rows to a plain ui/widget/menu.Menu (BookOrbit's home screen does) would otherwise
     -- tap a submenu row and get nothing: that widget ignores `sub_item_table_func`, and falls back to `callback`.
     -- TouchMenu looks at `sub_item_table_func` first and never reaches it, so for Tools > Uchiyomi this is inert.

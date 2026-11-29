@@ -441,6 +441,11 @@ function UchiyomiAPI:get_book(book_id)
     return self:request("/api/books/" .. escape(book_id))
 end
 
+--- A private note on a series (optionally tied to one of its chapters). `body` is at most 4000 characters.
+function UchiyomiAPI:post_note(series_id, book_id, body)
+    return self:request("/api/notes", "POST", { seriesId = series_id, bookId = book_id, body = body })
+end
+
 --[[
     The page list of a chapter.
 
@@ -872,12 +877,15 @@ end
 
 --- Download a chapter to dest_path. Uses OPDS when configured, otherwise
 -- assembles a CBZ from the individual pages. progress_cb(done, total) optional.
-function UchiyomiAPI:download_book(book_id, dest_path, progress_cb)
+-- opts.no_join: take the server's file as it is, even when a spread is cut in two (the chapter-rescue dialog offers
+-- it, uchi/openguard, for a chapter whose assembled copy would not open).
+function UchiyomiAPI:download_book(book_id, dest_path, progress_cb, opts)
+    opts = opts or {}
     -- A chapter with a spread the source cut in two cannot be the file the server holds: the pair has to become one
     -- wide image for KOReader to turn the screen for it. That is rare, so only those are assembled page by page; the
     -- page list is the server's own answer, and a failure to get it leaves the ordinary download to do its job.
     local listed, joins
-    if self:joinsSpreads() then
+    if self:joinsSpreads() and not opts.no_join then
         listed = self:get_book_pages(book_id, { spreads = true, wait = 2 })
         local Spreads = require("uchi/spreads")
         local set, count = Spreads.joins(listed)
