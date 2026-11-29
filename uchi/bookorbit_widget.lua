@@ -378,7 +378,7 @@ local function open_chapter(plugin, menu, book)
         NetworkMgr:runWhenOnline(function() plugin.stream:open(book, Widget.resumePage(book)) end)
     end
     local path = plugin.sync:getBookLocalPath(book, book.seriesTitle)
-    if path and lfs.attributes(path, "mode") == "file" then
+    if path and require("uchi/sync").usableChapter(path, true) then
         local prog = require("uchi/sidecar").readLocalProgress(path)
         return open_file(path, Widget.resumePage(book, prog and prog.page))
     end

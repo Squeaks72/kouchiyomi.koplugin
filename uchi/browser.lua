@@ -1031,7 +1031,7 @@ function UchiBrowser:onBookSelect(book, goto_page)
     local sync = self.plugin.sync
     local local_path = sync:getBookLocalPath(book, book.seriesTitle)
     local lfs = require("libs/libkoreader-lfs")
-    if local_path and lfs.attributes(local_path, "mode") == "file" then
+    if local_path and require("uchi/sync").usableChapter(local_path, true) then
         self:_openLocal(local_path, goto_page)
         return
     end

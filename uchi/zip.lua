@@ -11,6 +11,23 @@ local bit = require("bit")
 local Zip = {}
 Zip.__index = Zip
 
+--- Push a just-written file to the storage itself. /mnt/onboard on a Kobo is FAT: without this a chapter written
+-- shortly before a freeze or reset can come back empty, its name on disk and nothing in it. Best effort: off a
+-- KOReader (the plain-Lua tests) there is nothing to call, and a failure is not a reason to throw the file away.
+function Zip.sync_file(f)
+    pcall(function()
+        f:flush()
+        require("ffi/util").fsyncOpenedFile(f)
+    end)
+end
+
+function Zip.sync_dir(path)
+    pcall(function()
+        local dir = tostring(path):match("^(.*)/[^/]+$")
+        if dir then require("ffi/util").fsyncDirectory(dir) end
+    end)
+end
+
 -- CRC32 (IEEE) lookup table, built lazily.
 local crc_table
 local function build_crc_table()
@@ -88,8 +105,10 @@ function Zip:add(name, data)
         u16(#name), u16(0),
         name,
     })
-    self.f:write(header)
-    self.f:write(data)
+    local ok1, e1 = self.f:write(header)
+    local ok2, e2 = self.f:write(data)
+    -- A full card fails here, quietly unless asked: the archive would be short, or empty, and still renamed.
+    if not (ok1 and ok2) then self.write_error = self.write_error or tostring(e1 or e2) end
     table.insert(self.entries, { name = name, crc = crc, size = size, offset = self.offset, dtime = dtime, ddate = ddate })
     self.offset = self.offset + #header + size
     return true
@@ -111,22 +130,28 @@ function Zip:close()
             u32(e.offset),
             e.name,
         })
-        self.f:write(rec)
+        if not self.f:write(rec) then self.write_error = self.write_error or "write failed" end
         cd_size = cd_size + #rec
     end
-    self.f:write(table.concat({
+    if not self.f:write(table.concat({
         "PK\5\6",
         u16(0), u16(0),
         u16(#self.entries), u16(#self.entries),
         u32(cd_size), u32(cd_start),
         u16(0),
-    }))
+    })) then self.write_error = self.write_error or "write failed" end
+    Zip.sync_file(self.f)
     self.f:close()
+    if self.write_error then
+        os.remove(self.tmp)
+        return nil, "Could not write the archive (storage full?): " .. self.write_error
+    end
     local ok, err = os.rename(self.tmp, self.path)
     if not ok then
         os.remove(self.tmp)
         return nil, "Cannot finalise archive: " .. tostring(err)
     end
+    Zip.sync_dir(self.path)
     return true
 end
 

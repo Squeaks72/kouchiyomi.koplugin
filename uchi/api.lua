@@ -862,10 +862,18 @@ function UchiyomiAPI:download_book_opds(book_id, dest_path)
             ["Authorization"] = "Basic " .. encode_base64(self.username .. ":" .. self.opds_token),
             ["User-Agent"] = "kouchiyomi/KOReader",
         },
-        sink = ltn12.sink.file(file),
+        -- ltn12's file sink closes the file itself at the end; keep it open so it can be synced first.
+        sink = function(chunk, serr)
+            if chunk then
+                local ok_w, werr = file:write(chunk)
+                if not ok_w then return nil, "write failed (storage full?): " .. tostring(werr) end
+            end
+            return 1
+        end,
         timeout = 60,
         total_timeout = 900,
     })
+    require("uchi/zip").sync_file(file)
     pcall(file.close, file)
     if not res then os.remove(dest_path); return nil, err end
     if res.code < 200 or res.code >= 300 then
@@ -898,9 +906,18 @@ function UchiyomiAPI:download_book(book_id, dest_path, progress_cb, opts)
     for _i, p in ipairs(type(listed) == "table" and listed or {}) do
         if type(p.fileName) == "string" and p.fileName:lower():match("%.avif$") then has_avif = true; break end
     end
+    local Zip = require("uchi/zip")
     if self:hasOpds() and not joins and not has_avif then
         local ok, err, code = self:download_book_opds(book_id, dest_path)
-        if ok then return true end
+        if ok then
+            -- A whole chapter or nothing: a cut-off transfer or an error page saved as the file fails here, not
+            -- later in KOReader with "No reader engine for this file or invalid file".
+            local good, why = Zip.verify(dest_path)
+            if good then return true end
+            os.remove(dest_path)
+            err = "downloaded file is damaged: " .. tostring(why)
+            ok = nil
+        end
         logger.warn("kouchiyomi: OPDS download failed, falling back to page assembly:", tostring(err))
         if code == 401 or code == 403 then
             -- credentials are wrong: do not hide that behind the fallback
@@ -911,7 +928,6 @@ function UchiyomiAPI:download_book(book_id, dest_path, progress_cb, opts)
     if type(pages) ~= "table" then pages, err = self:get_book_pages(book_id) end
     if type(pages) ~= "table" then return nil, err or "Could not list pages" end
     if #pages == 0 then return nil, "Chapter has no pages" end
-    local Zip = require("uchi/zip")
     local zw, zerr = Zip.open(dest_path)
     if not zw then return nil, zerr end
     local written, i = 0, 1
@@ -939,7 +955,14 @@ function UchiyomiAPI:download_book(book_id, dest_path, progress_cb, opts)
         i = i + step
         if progress_cb then progress_cb(math.min(i - 1, #pages), #pages) end
     end
-    return zw:close()
+    local closed, cerr = zw:close()
+    if not closed then return nil, cerr end
+    local good, why = Zip.verify(dest_path)
+    if not good then
+        os.remove(dest_path)
+        return nil, "assembled file is damaged: " .. tostring(why)
+    end
+    return true
 end
 
 return UchiyomiAPI

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.35.1 — 2026-11-28
+- **Fixed: a downloaded chapter could turn into an empty file and refuse to open** ("No reader engine for this file
+  or invalid file"; Chainsaw Man 127). The Kobo's storage is FAT, and a chapter written shortly before the device
+  froze or was reset could come back as a 0-byte file with its sidecar gone. Downloads are now forced to the card
+  as they finish (file and folder), every write is checked (a full card is now a failed download, not a short file),
+  and a finished download is checked to be a whole zip before it is kept.
+- **Self-healing:** an empty or damaged chapter already on the device counts as not downloaded. Opening it, the
+  next-chapter flow, the previous chapter and reading ahead all download it again instead of handing KOReader a file
+  it cannot open.
+- The "chapter won't open" report now carries the file's modification time, any other empty chapters on the device,
+  and the right part of crash.log (the newest lines, plus the lines about that chapter, KOReader starts and sleeps).
+
 ## 0.35.0 — 2026-11-28
 - **"Chapter won't open" rescue.** KOReader says "No reader engine for this file or invalid file" both when the file
   is broken and when anything crashes while the reader is opening, and the real reason only goes to crash.log. Now,

@@ -159,29 +159,70 @@ local function sidecar_summary(file)
     return #out > 0 and table.concat(out, ", ") or "(no sidecar)"
 end
 
-local function crash_log_tail(max_chars)
+--[[
+    What crash.log says, newest last: the lines that name this chapter, every KOReader start (a restart in between
+    is a reset or a crash), and the very end of the log. Read from its last 512 KB.
+--]]
+local function crash_log_excerpt(file, max_chars)
     local DataStorage = require("datastorage")
     for _i, path in ipairs({ DataStorage:getDataDir() .. "/crash.log", "crash.log" }) do
         local f = io.open(path, "rb")
         if f then
             local size = f:seek("end") or 0
-            f:seek("set", math.max(0, size - 64 * 1024))
+            f:seek("set", math.max(0, size - 512 * 1024))
             local data = f:read("*a") or ""
             f:close()
-            -- From the last crash KOReader printed, when there is one: that is the part worth reading.
-            local from
-            local s = 1
-            while true do
-                local i = data:find("[!] doShowReader coroutine crashed", s, true)
-                if not i then break end
-                from, s = i, i + 1
+            local name = tostring(file):match("([^/]+)$") or tostring(file)
+            local folder = tostring(file):match("([^/]+)/[^/]+$")
+            local wanted = name:gsub("%.[^.]+$", "")
+            local hits = {}
+            for line in data:gmatch("[^\n]+") do
+                local about_it = line:find(wanted, 1, true) and (not folder or line:find(folder, 1, true))
+                if about_it or line:find("[*] Current time", 1, true) or line:find("doShowReader coroutine crashed", 1, true)
+                    or line:find("ZzZ", 1, true) or line:find("Kobo suspend: going to sleep", 1, true) then
+                    table.insert(hits, line)
+                end
             end
-            local text = from and data:sub(from) or data
-            if #text > max_chars then text = text:sub(1, max_chars) .. "\n[...]" end
-            return path, text
+            -- keep the newest of them
+            local picked, used = {}, 0
+            for i = #hits, 1, -1 do
+                used = used + #hits[i] + 1
+                if used > max_chars / 2 then break end
+                table.insert(picked, 1, hits[i])
+            end
+            local tail = data:sub(-math.floor(max_chars / 2))
+            tail = tail:gsub("^[^\n]*\n", "")
+            return path, string.format("%d bytes; lines about this chapter, KOReader starts and sleeps:\n%s\n--- end of log:\n%s",
+                size, table.concat(picked, "\n"), tail)
         end
     end
     return nil, "(no crash.log found)"
+end
+
+--- Other chapters in the download folder that are empty files (the same failure, waiting to happen).
+local function empty_chapters(plugin, limit)
+    local out = {}
+    pcall(function()
+        local lfs = require("libs/libkoreader-lfs")
+        local root = plugin.getDownloadDir and plugin:getDownloadDir()
+        if not root then return end
+        local function scan(dir, depth)
+            for entry in lfs.dir(dir) do
+                if #out >= limit then return end
+                if entry ~= "." and entry ~= ".." then
+                    local p = dir .. "/" .. entry
+                    local a = lfs.attributes(p)
+                    if a and a.mode == "directory" and depth < 2 and not entry:match("%.sdr$") then
+                        scan(p, depth + 1)
+                    elseif a and a.mode == "file" and entry:lower():match("%.cbz$") and (a.size or 0) == 0 then
+                        table.insert(out, p:sub(#root + 2) .. " (" .. os.date("%m-%d %H:%M", a.modification) .. ")")
+                    end
+                end
+            end
+        end
+        scan(root, 0)
+    end)
+    return out
 end
 
 --- The whole report, as plain text.
@@ -212,6 +253,10 @@ function OpenGuard.reportText(plugin, f)
     add("")
     local ok, msg, det = Zip.verify(f.file)
     add("File check: " .. (ok and "OK, " or "PROBLEM, ") .. tostring(msg))
+    pcall(function()
+        local a = require("libs/libkoreader-lfs").attributes(f.file)
+        if a then add("File modified: " .. os.date("%Y-%m-%d %H:%M:%S", a.modification) .. ", size " .. tostring(a.size)) end
+    end)
     local names = {}
     for _i, e in ipairs(det and det.entries or {}) do table.insert(names, e.name .. " " .. e.size) end
     if #names > 0 then add("Entries: " .. table.concat(names, "; ")) end
@@ -220,8 +265,11 @@ function OpenGuard.reportText(plugin, f)
     local dok, dtext = pcall(plugin.diagnosticsText, plugin)
     add("Diagnostics:\n" .. (dok and dtext or ("(failed: " .. tostring(dtext) .. ")")))
     add("")
-    local path, tail = crash_log_tail(6000)
-    add("crash.log" .. (path and (" (" .. path .. ")") or "") .. ":\n" .. tail)
+    local empties = empty_chapters(plugin, 40)
+    add("Other empty chapter files: " .. (#empties > 0 and table.concat(empties, "; ") or "none"))
+    add("")
+    local path, excerpt = crash_log_excerpt(f.file, 12000)
+    add("crash.log" .. (path and (" (" .. path .. ")") or "") .. ": " .. excerpt)
     return table.concat(lines, "\n")
 end
 

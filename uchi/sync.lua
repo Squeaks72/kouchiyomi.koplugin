@@ -551,7 +551,7 @@ function Sync:promptSeriesCatchUp(ui, is_manual, current_book)
 
     local lfs = require("libs/libkoreader-lfs")
     local local_path = self:getBookLocalPath(target, target.seriesTitle)
-    local on_device = local_path and lfs.attributes(local_path, "mode") == "file"
+    local on_device = local_path and Sync.usableChapter(local_path, true)
 
     local function open_at(path)
         -- On the class, not the instance: the plugin is re-created with the new
@@ -916,11 +916,46 @@ function Sync:getBookLocalPath(book, series_title)
     return path, title
 end
 
+--[[
+    Is the chapter file at `path` there AND readable? A file that is there but empty, or (with `deep`) not a whole
+    zip, is removed -- with its sidecar -- and reported as absent, so whoever asked downloads it again instead of
+    handing KOReader something it cannot open ("No reader engine for this file or invalid file").
+
+    Why it happens: /mnt/onboard is FAT, and a chapter written shortly before the device froze or was reset can
+    come back as an empty file with its sidecar gone (Chainsaw Man 127, 2026-11-28). Downloads are now synced to
+    disk (uchi/zip, _finishDownload), but files from before that are still around. `deep` is a few small reads
+    (uchi/zip.verify); it is used where a chapter is about to be opened, the size check everywhere else.
+--]]
+function Sync.usableChapter(path, deep)
+    if not path then return false end
+    local lfs = require("libs/libkoreader-lfs")
+    local attr = lfs.attributes(path)
+    if not attr or attr.mode ~= "file" then return false end
+    local bad
+    if (attr.size or 0) == 0 then
+        bad = "empty file"
+    elseif deep and path:lower():match("%.cbz$") then
+        local ok, msg = require("uchi/zip").verify(path)
+        if not ok then bad = msg end
+    end
+    if not bad then return true end
+    logger.warn("kouchiyomi: unusable chapter file removed so it is downloaded again:", path, bad)
+    os.remove(path)
+    pcall(function()
+        local live = Sync.live
+        local s = live and (live.sync or Sync:new(live))
+        if s then
+            s:purgeSidecar(path)
+            if live.settings.downloaded_books then live.settings.downloaded_books[path] = nil end
+        end
+    end)
+    return false
+end
+
 function Sync:isBookDownloaded(book)
     local path = self:getBookLocalPath(book, book.seriesTitle)
     if not path then return false end
-    local lfs = require("libs/libkoreader-lfs")
-    return lfs.attributes(path, "mode") == "file"
+    return Sync.usableChapter(path)
 end
 
 function Sync:getNextUnreadBooksInSeries(series_id, count)
@@ -1113,6 +1148,9 @@ function Sync:_finishDownload(book, series_title, series, local_path, tmp_path, 
     self.plugin:saveSettings()
     pcall(Sidecar.saveBookMetadata, local_path, book, series_title, series)
     os.rename(tmp_path, local_path)
+    -- the rename and the sidecar folder are directory entries of their own; see Zip.sync_file
+    require("uchi/zip").sync_dir(local_path)
+    pcall(function() require("uchi/zip").sync_dir(local_path:gsub("%.[^./]+$", "") .. ".sdr/x") end)
     -- Seed the sidecar with the server's progress and bookmarks so the
     -- chapter opens where you left it on another device.
     pcall(function()
@@ -1171,7 +1209,7 @@ function Sync:startBackgroundDownload(book, series_title, series)
     local local_path = self:getBookLocalPath(book, series_title)
     if not local_path then return false end
     local lfs = require("libs/libkoreader-lfs")
-    if lfs.attributes(local_path, "mode") == "file" then return false end
+    if Sync.usableChapter(local_path) then return false end
     require("util").makePath(local_path:match("(.*)/[^/]+") .. "/")
     local tmp_path, err_path = local_path .. ".part", local_path .. ".err"
     os.remove(tmp_path)
@@ -1276,7 +1314,7 @@ function Sync:openWhenReady(book, local_path, open_fn)
     local tries = 0
     local function poll()
         tries = tries + 1
-        if lfs.attributes(local_path, "mode") == "file" then
+        if Sync.usableChapter(local_path) then
             UIManager:close(msg)
             open_fn(local_path)
             return
@@ -1640,7 +1678,7 @@ function Sync:promptNextChapter(ui, show_native)
     end
     if next_book then
         local_path = self:getBookLocalPath(next_book, next_book.seriesTitle)
-        if local_path and lfs.attributes(local_path, "mode") == "file" then
+        if local_path and Sync.usableChapter(local_path, true) then
             state = "ready"
         elseif self:isDownloading(next_book.id) then
             state = "downloading"
@@ -1672,7 +1710,7 @@ function Sync:promptNextChapter(ui, show_native)
             nb = cached
         end
         local p = self:getBookLocalPath(nb, nb.seriesTitle)
-        if p and lfs.attributes(p, "mode") == "file" then
+        if p and Sync.usableChapter(p, true) then
             leave_for(p)
         elseif self:isDownloading(nb.id) then
             self:openWhenReady(nb, p, leave_for)
@@ -1842,7 +1880,7 @@ function Sync:openPreviousChapter(ui)
             require("apps/filemanager/filemanagerutil").openFile(ui, path)
         end)
     end
-    if local_path and lfs.attributes(local_path, "mode") == "file" then
+    if local_path and Sync.usableChapter(local_path, true) then
         open_at_end(local_path)
         return true
     end

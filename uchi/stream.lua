@@ -299,7 +299,7 @@ function Stream:onStartReached(viewer)
     -- A downloaded copy reads better than a streamed one; otherwise stream it,
     -- starting at its last page (Stream:open clamps to the real page count).
     local path = sync:getBookLocalPath(prev, prev.seriesTitle)
-    if path and lfs.attributes(path, "mode") == "file" then
+    if path and require("uchi/sync").usableChapter(path, true) then
         local Sync = require("uchi/sync")
         Sync.pending_goto_last = true
         if not viewer._closed then viewer:onClose() end
@@ -344,7 +344,7 @@ function Stream:promptNext(book, viewer)
     local state, note, local_path
     if nxt then
         local_path = sync:getBookLocalPath(nxt, nxt.seriesTitle)
-        if local_path and lfs.attributes(local_path, "mode") == "file" then
+        if local_path and sync.usableChapter(local_path, true) then
             state = "ready"
         elseif sync:isDownloading(nxt.id) then
             state = "downloading"
