@@ -21,6 +21,7 @@ local ImageViewer = require("ui/widget/imageviewer")
 local RenderImage = require("ui/renderimage")
 local Labels = require("uchi/labels")
 local ChapterEnd = require("uchi/chapter_end")
+local Shuffle = require("uchi/shuffle")
 local Spreads = require("uchi/spreads")
 local Dual = require("uchi/dualpage")
 local Tap = require("uchi/tapzones")
@@ -87,6 +88,9 @@ function StreamViewer:onTap(_, ges)
     local where = Tap.streamTarget(plugin.settings, self.st.rtl, ges.pos.x / Screen:getWidth())
     if where == "next" then return self:onShowNextImage() end
     if where == "prev" then return self:onShowPrevImage() end
+    -- In a shuffle read the middle of a streamed page offers the way out to another series; the viewer's own bar stays one tap on.
+    local book = self.book
+    if book and Shuffle.isActive(plugin, book.seriesId) then return self.stream:shuffleMenu(self, _, ges) end
     return ImageViewer.onTap(self, _, ges)
 end
 
@@ -99,6 +103,34 @@ end
 function StreamViewer:onClose()
     if self.stream then self.stream:onViewerClose(self) end
     return ImageViewer.onClose(self)
+end
+
+--- Shuffle read, streaming: another series of this library, stop shuffling, or the viewer's usual controls.
+function Stream:shuffleMenu(viewer, arg, ges)
+    local _ = self.plugin.i18n._
+    local ButtonDialog = require("ui/widget/buttondialog")
+    local dialog
+    local function close() UIManager:close(dialog) end
+    local function leave()
+        if not viewer._closed then
+            -- Leaving mid-chapter is not finishing it: no end-of-chapter question on the way out.
+            viewer._end_prompted = true
+            viewer:onClose()
+        end
+    end
+    dialog = ButtonDialog:new{
+        buttons = {
+            { { text = _("Different series"), callback = function()
+                close()
+                Shuffle.go(self.plugin, viewer.book.seriesId, { leave = leave })
+            end } },
+            { { text = _("Stop shuffling"), callback = function() close(); Shuffle.stop(self.plugin) end } },
+            { { text = _("Viewer controls"), callback = function() close(); ImageViewer.onTap(viewer, arg, ges) end },
+              { text = _("Cancel"), callback = close } },
+        },
+    }
+    UIManager:show(dialog)
+    return true
 end
 
 --- Fetch and decode page n (1-based) as a blitbuffer, with a small cache.
@@ -373,6 +405,11 @@ function Stream:promptNext(book, viewer)
         close()
         leave_viewer()
         UIManager:nextTick(function() self:open(nxt) end)
+    end
+
+    -- A shuffle read at the end of its series goes on to another one.
+    if state == "last" and Shuffle.atSeriesEnd(self.plugin, book.seriesId, { leave = leave_viewer, open_file = open_file }) then
+        return
     end
 
     -- Auto-advance: keep going without asking when the next chapter is at hand.

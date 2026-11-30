@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.36.0 — 2026-11-30
+- **Shuffle read.** A random series, opened where you left off (a finished one from its first chapter), read on to its
+  end, then another. Start it from the Uchiyomi home list, the menu-bar icon, or the gesture action "Uchiyomi: shuffle
+  read". Unread series come first.
+- **Different series**: at any point, jump to another series of the same library, read or unread. It is in the menu-bar
+  icon while shuffling, in the middle-tap of a streamed page, and as the gesture action "Uchiyomi: shuffle to a
+  different series" (bind it to a corner for one tap).
+- Opening a chapter from the browser, or Stop shuffling, ends it. Hidden libraries are never picked.
+- Needs a Uchiyomi server with Shuffle read.
+
 ## 0.35.1 — 2026-11-28
 - **Fixed: a downloaded chapter could turn into an empty file and refuse to open** ("No reader engine for this file
   or invalid file"; Chainsaw Man 127). The Kobo's storage is FAT, and a chapter written shortly before the device

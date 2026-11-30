@@ -62,6 +62,7 @@ local DEFAULT_SETTINGS = {
     browse_scope_name = nil,
     -- Libraries left out of everything this device lists: library id -> name. uchi/hidden.
     hidden_libraries = {},
+    shuffle = false,                 -- a running shuffle read: { series_id, seen } (uchi/shuffle)
     hidden_series = {},              -- series id -> true, the series of those libraries
     hidden_series_at = 0,
     adult_libraries = {},            -- library id -> true, from /api/libraries
@@ -491,6 +492,12 @@ function Plugin:registerActions()
     Dispatcher:registerAction("kouchiyomi_browser", {
         category = "none", event = "KouchiyomiBrowser", title = i18n._("Uchiyomi browser"), general = true,
     })
+    Dispatcher:registerAction("kouchiyomi_shuffle", {
+        category = "none", event = "KouchiyomiShuffle", title = i18n._("Uchiyomi: shuffle read"), general = true,
+    })
+    Dispatcher:registerAction("kouchiyomi_shuffle_skip", {
+        category = "none", event = "KouchiyomiShuffleSkip", title = i18n._("Uchiyomi: shuffle to a different series"), reader = true,
+    })
     Dispatcher:registerAction("kouchiyomi_sync", {
         category = "none", event = "KouchiyomiSync", title = i18n._("Uchiyomi: sync this chapter"), reader = true,
     })
@@ -507,6 +514,22 @@ end
 
 function Plugin:onKouchiyomiBrowser()
     self.menu:openBrowser(false)
+    return true
+end
+
+function Plugin:onKouchiyomiShuffle()
+    require("uchi/shuffle").go(self)
+    return true
+end
+
+--- Another series of the library the open chapter is in; this starts a shuffle read if one is not running.
+function Plugin:onKouchiyomiShuffleSkip()
+    local ctx = require("uchi/reader_menu").chapterContext(self)
+    if not (ctx and ctx.series_id) then
+        self:notify(i18n._("This is not a Uchiyomi chapter."), "info")
+        return true
+    end
+    require("uchi/shuffle").go(self, ctx.series_id)
     return true
 end
 

@@ -14,6 +14,7 @@ local Sidecar = require("uchi/sidecar")
 local Adult = require("uchi/adult")
 local Labels = require("uchi/labels")
 local ChapterEnd = require("uchi/chapter_end")
+local Shuffle = require("uchi/shuffle")
 local Whole = require("uchi/wholenum")
 local FFIUtil = require("ffi/util")
 
@@ -354,6 +355,10 @@ function Sync:pullProgress(ui, is_manual, prefetched)
             if is_manual then self.plugin:notify(_("No progress recorded on the server yet."), "info") end
             return true
         end
+        -- A shuffle read may be going through a finished series again: "read" must not throw it to the last page.
+        if progress.completed and not is_manual and prefetched_book and Shuffle.isActive(self.plugin, prefetched_book.seriesId) then
+            return true
+        end
         local total = page_count(ui)
         local cur = current_page(ui)
         local remote = tonumber(progress.page) or 0
@@ -499,6 +504,10 @@ function Sync:promptSeriesCatchUp(ui, is_manual, current_book)
 
     if type(current_book) ~= "table" or tostring(current_book.id) ~= tostring(book_id) then
         current_book = self.plugin.api:get_book(book_id)
+    end
+    -- A shuffle read chose this chapter; "you are further on elsewhere in the series" would undo a reread at once.
+    if not is_manual and type(current_book) == "table" and Shuffle.isActive(self.plugin, current_book.seriesId) then
+        return decline("shuffle read")
     end
     if type(current_book) ~= "table" then
         -- The server would not say what this chapter is. The sidecar still
@@ -1719,6 +1728,12 @@ function Sync:promptNextChapter(ui, show_native)
     end
 
     local mode = self.plugin:openModeFor(next_book or current)
+
+    -- A shuffle read at the end of its series goes on to another one.
+    if state == "last" and online then
+        local series_id = current.seriesId or self:getSeriesIdForDoc(filepath)
+        if Shuffle.atSeriesEnd(self.plugin, series_id, { open_file = leave_for }) then return true end
+    end
 
     -- 4. Auto-advance: no dialog when the way forward is clear. The dialog
     --    is kept for the cases that need a decision (offline and missing,

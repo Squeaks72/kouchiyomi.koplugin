@@ -573,6 +573,9 @@ function UchiBrowser:getHomeItemTable()
                 end })
             end
         end
+        table.insert(items, { text = _("Shuffle read"), kind = "shuffle", callback = function()
+            require("uchi/shuffle").go(p, nil, { leave = function() UIManager:close(self) end })
+        end })
         table.insert(items, { text = _("New chapters (favourites)"), kind = "updates", callback = function() self:showUpdates() end })
         table.insert(items, { text = _("Favourites"), kind = "favorites", callback = function() self:showFavorites() end })
         table.insert(items, { text = _("Bookmarks"), kind = "bookmarks", callback = function() self:showBookmarks() end })
@@ -1028,6 +1031,8 @@ end
 --- Tap on a chapter. goto_page (optional) jumps to a page after opening.
 function UchiBrowser:onBookSelect(book, goto_page)
     local _ = self.plugin.i18n._
+    -- A chapter picked by hand is an ordinary read.
+    require("uchi/shuffle").stop(self.plugin)
     local sync = self.plugin.sync
     local local_path = sync:getBookLocalPath(book, book.seriesTitle)
     local lfs = require("libs/libkoreader-lfs")

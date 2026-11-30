@@ -197,6 +197,22 @@ function ReaderMenu.chapterItems(plugin, ctx)
         items[#items + 1] = row(_("Browse Uchiyomi"), nil, { sub_item_table = browseRows(plugin) })
     end
 
+    local Shuffle = require("uchi/shuffle")
+    items[#items + 1] = header(_("Shuffle read"))
+    if Shuffle.isActive(plugin, ctx.series_id) then
+        items[#items + 1] = row(_("Different series"), function()
+            UIManager:nextTick(function() Shuffle.go(plugin, ctx.series_id) end)
+        end)
+        items[#items + 1] = row(_("Stop shuffling"), function()
+            Shuffle.stop(plugin)
+            plugin:notify(_("Shuffle read stopped."), "info")
+        end)
+    else
+        items[#items + 1] = row(_("Shuffle read"), function()
+            UIManager:nextTick(function() Shuffle.go(plugin) end)
+        end)
+    end
+
     items[#items + 1] = header(_("This chapter"))
     -- BookOrbit's icon sheet offers Jump when the server is ahead; this is that question, asked of the whole
     -- series, so a later chapter read on another device is found too (uchi/progress_sheet shows the answer).
@@ -248,6 +264,9 @@ end
 function ReaderMenu.homeItems(plugin)
     local _ = plugin.i18n._
     local items = {}
+    items[#items + 1] = row(_("Shuffle read"), function()
+        UIManager:nextTick(function() require("uchi/shuffle").go(plugin) end)
+    end)
     for _i, r in ipairs(browseRows(plugin)) do items[#items + 1] = r end
     items[#items].separator = true
     items[#items + 1] = settingsRow(plugin)

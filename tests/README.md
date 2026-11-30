@@ -24,6 +24,7 @@ cd /path/to/kouchiyomi.koplugin && lua5.1 tests/scope_browser.lua
 cd /path/to/kouchiyomi.koplugin && lua5.1 tests/tapzones.lua
 cd /path/to/kouchiyomi.koplugin && lua5.1 tests/sleepscreen.lua
 cd /path/to/kouchiyomi.koplugin && lua5.1 tests/menu_pin.lua
+cd /path/to/kouchiyomi.koplugin && lua5.1 tests/shuffle.lua
 ```
 
 `tests/zip_verify.lua` (the CBZ check behind the chapter-rescue dialog) needs LuaJIT for the `bit` library:
