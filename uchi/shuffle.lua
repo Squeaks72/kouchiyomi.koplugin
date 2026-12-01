@@ -3,7 +3,10 @@
     library at any moment. The server picks (GET /api/shuffle, Uchiyomi's own Shuffle read), by the same rules as the
     web app: unread series first, opened where you left off, a finished one from its first chapter.
 
-    The mode is one saved setting, `shuffle = { series_id, seen }`. It is ON for a chapter exactly when that chapter
+    Starting one asks which library: all of them, or one (the last choice first). That choice holds for the whole
+    read, jumps and series ends alike; with all libraries, a jump still stays in the library of the series it leaves.
+
+    The mode is one saved setting, `shuffle = { series_id, seen, library }`. It is ON for a chapter exactly when that chapter
     belongs to `series_id`, so opening anything else is simply outside it; picking a chapter in the browser or choosing
     Stop ends it. `seen` are the series already landed on, passed back so the next pick is a fresh one.
 
@@ -52,30 +55,44 @@ function Shuffle.seenWith(seen, ...)
     return out
 end
 
---- The request's parameters. `within` is the series being left for another of its library.
-function Shuffle.params(plugin, within, adult_within)
+--- The request's parameters. `within` is a series being left for another of its library, `after` one just finished
+-- (never picked again), `library` the one chosen for this read (nil for all).
+function Shuffle.params(plugin, within, adult_within, library, after)
     local s = state(plugin)
-    local seen = Shuffle.seenWith(s and s.seen, within)
+    local seen = Shuffle.seenWith(s and s.seen, within or after)
     local hidden = {}
     for id in pairs(Hidden.libraries(plugin)) do hidden[#hidden + 1] = tostring(id) end
     table.sort(hidden)
     return {
         within = within,
+        after = after,
+        library = library,
         exclude = #seen > 0 and table.concat(seen, ",") or nil,
         without = #hidden > 0 and table.concat(hidden, ",") or nil,
         adult = adult_within or nil,
     }
 end
 
---- Ask the server. Returns the pick, or nil and why: "none" | "unsupported" | "error", message.
-function Shuffle.pick(plugin, within)
+--[[
+    Ask the server. Returns the pick, or nil and why: "none" | "unsupported" | "error", message.
+    opts.library: the library just chosen for a new read ("" for all). Without it, a running read keeps its own: at a
+    series end (opts.after) and on a jump from its series. A jump from any other chapter starts with all libraries.
+    The pick carries `scope`, the library the read is kept to from here.
+--]]
+function Shuffle.pick(plugin, within, opts)
+    opts = opts or {}
     if not plugin.api then return nil, "error", "Not configured" end
+    local scope = opts.library
+    if scope == nil and (opts.after or Shuffle.isActive(plugin, within)) then
+        scope = state(plugin) and state(plugin).library
+    end
+    if scope == "" then scope = nil end
     local adult = false
     if within then
         local ok, yes = pcall(require("uchi/adult").inAdultLibrary, plugin, within)
         adult = ok and yes == true
     end
-    local res, err, code = plugin.api:shuffle(Shuffle.params(plugin, within, adult))
+    local res, err, code = plugin.api:shuffle(Shuffle.params(plugin, within, adult, scope, opts.after))
     if type(res) ~= "table" then
         if code == 404 then return nil, "unsupported" end
         return nil, "error", tostring(err)
@@ -83,7 +100,45 @@ function Shuffle.pick(plugin, within)
     -- A JSON null decodes to a marker, not to nil.
     local pick = res.pick
     if type(pick) ~= "table" or not pick.bookId or not pick.seriesId then return nil, "none" end
+    pick.scope = scope
     return pick
+end
+
+--- The libraries offered when a read starts: those this device does not hide, 18+ only while it is listed; the last
+-- one chosen first. Entries are { id, name }, "" being all of them.
+function Shuffle.choices(plugin, libraries)
+    local _ = plugin.i18n._
+    local last = plugin.settings.shuffle_library_last or ""
+    local out = { { id = "", name = _("All libraries") } }
+    for _i, lib in ipairs(type(libraries) == "table" and (libraries.content or libraries) or {}) do
+        if type(lib) == "table" and lib.id and not Hidden.isLibrary(plugin, lib.id)
+            and (not lib.adult or (plugin.api and plugin.api.reveal_all)) then
+            out[#out + 1] = { id = tostring(lib.id), name = lib.name or tostring(lib.id) }
+        end
+    end
+    for i = 2, #out do
+        if out[i].id == last then table.insert(out, 1, table.remove(out, i)); break end
+    end
+    return out
+end
+
+--- Ask which library, then call `chosen(id)`. Nothing to ask with one library or none, or if they cannot be read.
+function Shuffle.chooseLibrary(plugin, chosen)
+    local choices = Shuffle.choices(plugin, plugin.api and plugin.api:get_libraries())
+    if #choices <= 2 then return chosen("") end
+    local ButtonDialog = require("ui/widget/buttondialog")
+    local dialog
+    local buttons = {}
+    for _i, c in ipairs(choices) do
+        buttons[#buttons + 1] = { { text = c.name, callback = function()
+            UIManager:close(dialog)
+            plugin.settings.shuffle_library_last = c.id
+            plugin:saveSettings(true)
+            chosen(c.id)
+        end } }
+    end
+    dialog = ButtonDialog:new{ title = plugin.i18n._("Shuffle which library?"), buttons = buttons }
+    UIManager:show(dialog)
 end
 
 local function explain(plugin, why, message, within)
@@ -124,6 +179,7 @@ function Shuffle.open(plugin, pick, how)
         plugin.settings.shuffle = {
             series_id = tostring(pick.seriesId),
             seen = Shuffle.seenWith(s and s.seen, s and s.series_id, pick.seriesId),
+            library = pick.scope,
         }
         -- Written at once: the chapter about to open gets a new plugin instance, which reads the file.
         plugin:saveSettings(true)
@@ -157,12 +213,17 @@ function Shuffle.open(plugin, pick, how)
     return true
 end
 
---- Pick and open, once online. `within`: stay in that series' library and leave the series.
+--- Pick and open, once online. `within`: jump from that series to another. Without it a new read starts, asking
+-- which library first.
 function Shuffle.go(plugin, within, how)
     require("ui/network/manager"):runWhenOnline(function()
-        local pick, why, message = Shuffle.pick(plugin, within)
-        if not pick then return explain(plugin, why, message, within) end
-        Shuffle.open(plugin, pick, how)
+        local function with(library)
+            local pick, why, message = Shuffle.pick(plugin, within, { library = library })
+            if not pick then return explain(plugin, why, message, within) end
+            Shuffle.open(plugin, pick, how)
+        end
+        if within then return with(nil) end
+        Shuffle.chooseLibrary(plugin, with)
     end)
 end
 
@@ -172,8 +233,8 @@ end
 --]]
 function Shuffle.atSeriesEnd(plugin, series_id, how)
     if not Shuffle.isActive(plugin, series_id) then return false end
-    local pick, why, message = Shuffle.pick(plugin, nil)
-    -- The server falls back to a repeat when nothing else exists; reading the same series again at once is no "next".
+    local pick, why, message = Shuffle.pick(plugin, nil, { after = series_id })
+    -- Reading the same series again at once is no "next".
     if not pick or tostring(pick.seriesId) == tostring(series_id) then
         if why == "error" then explain(plugin, why, message) end
         return false

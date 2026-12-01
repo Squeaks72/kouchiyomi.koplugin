@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.37.0 — 2026-11-30
+- **Shuffle read asks which library**: all of them or one, with your last choice first. The choice holds for the whole
+  read, both for "Different series" and when a series ends. With all libraries, "Different series" stays in the library
+  of the series you are leaving, as before. Hidden libraries are not offered; 18+ ones only while 18+ is listed.
+- Fixed: at the end of a series the next pick could be that same series.
+- Needs the matching Uchiyomi server update.
+
 ## 0.36.0 — 2026-11-30
 - **Shuffle read.** A random series, opened where you left off (a finished one from its first chapter), read on to its
   end, then another. Start it from the Uchiyomi home list, the menu-bar icon, or the gesture action "Uchiyomi: shuffle

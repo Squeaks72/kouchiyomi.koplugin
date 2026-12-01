@@ -30,6 +30,7 @@ local function plugin(o)
     local p = { settings = o.settings or {}, ui = {}, notes = {}, asked = {}, streamed = {}, downloaded = {} }
     p.i18n = { _ = function(s) return s end, T = function(s, a) return (s:gsub("%%1", tostring(a))) end }
     function p:saveSettings() end
+    p.settings.shuffle_library_last = p.settings.shuffle_library_last or ""
     function p:notify(m) self.notes[#self.notes + 1] = m end
     function p:openModeFor() return o.mode or "download" end
     local queue = o.picks or {}
@@ -40,6 +41,8 @@ local function plugin(o)
             return { pick = table.remove(queue, 1) or false }
         end,
         get_book = function(_, id) return { id = id } end,
+        get_libraries = function() return o.libraries end,
+        reveal_all = o.reveal,
     }
     p.sync = {
         getBookLocalPath = function(_, book) return book.id == "local" and "/here.cbz" or "/nowhere.cbz" end,
@@ -102,6 +105,33 @@ shown[1].buttons[1][1].callback()
 check("  and Read it opens it", ask.downloaded[1] == "far" and Shuffle.isActive(ask, "s9"))
 local same = plugin({ settings = { shuffle = { series_id = "s1" } }, picks = { { seriesId = "s1", bookId = "far" } } })
 check("the same series again is no next series", Shuffle.atSeriesEnd(same, "s1") == false and #same.downloaded == 0)
+
+-- libraries
+local libs = { { id = "a", name = "A" }, { id = "b", name = "B" }, { id = "x", name = "X", adult = true }, { id = "h", name = "H" } }
+local function ids(list) local t = {}; for _i, c in ipairs(list) do t[#t + 1] = c.id == "" and "all" or c.id end; return table.concat(t, ",") end
+local ch = plugin({ settings = { hidden_libraries = { h = "H" }, shuffle_library_last = "b" } })
+check("choices: last first, no hidden, no 18+", ids(Shuffle.choices(ch, libs)) == "b,all,a", ids(Shuffle.choices(ch, libs)))
+check("18+ offered while it is listed", ids(Shuffle.choices(plugin({ reveal = true }), libs)) == "all,a,b,x,h")
+local one = plugin({ libraries = { libs[1] }, picks = { { seriesId = "s2", bookId = "far" } } })
+shown = {}
+Shuffle.go(one)
+check("one library: nothing to ask", #shown == 0 and one.asked[1].library == nil and one.downloaded[1] == "far")
+local two = plugin({ libraries = { libs[1], libs[2] }, picks = {
+    { seriesId = "s2", bookId = "far" }, { seriesId = "s3", bookId = "far" }, { seriesId = "s4", bookId = "far" } } })
+shown = {}
+Shuffle.go(two)
+check("two libraries: asks before anything", #shown == 1 and #two.asked == 0)
+shown[1].buttons[3][1].callback()
+check("the chosen library is asked for and kept", two.asked[1].library == "b" and two.settings.shuffle.library == "b"
+    and two.settings.shuffle_library_last == "b")
+Shuffle.go(two, "s2")
+check("a jump keeps to it", two.asked[2].library == "b" and two.asked[2].within == "s2")
+Shuffle.atSeriesEnd(two, "s3")
+check("so does a series end, which rules that series out", two.asked[3].library == "b" and two.asked[3].after == "s3"
+    and two.settings.shuffle.library == "b")
+local other = plugin({ settings = { shuffle = { series_id = "s1", library = "b" } }, picks = { { seriesId = "s5", bookId = "far" } } })
+Shuffle.go(other, "elsewhere")
+check("a jump from outside the read starts with all libraries", other.asked[1].library == nil and other.settings.shuffle.library == nil)
 
 print(string.format("%d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

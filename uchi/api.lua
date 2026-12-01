@@ -324,10 +324,10 @@ function UchiyomiAPI:ping()
     return true, me
 end
 
---- A random series to read (uchi/shuffle). `p`: within, exclude, without (all strings), adult (true).
+--- A random series to read (uchi/shuffle). `p`: within, after, library, exclude, without (all strings), adult (true).
 function UchiyomiAPI:shuffle(p)
     local parts = {}
-    for _i, key in ipairs({ "within", "exclude", "without" }) do
+    for _i, key in ipairs({ "within", "after", "library", "exclude", "without" }) do
         if p[key] then
             -- The ids are plain tokens; only the commas between them need no escaping either.
             local value = tostring(p[key]):gsub("[^%w_%-%.,]", function(c) return string.format("%%%02X", c:byte()) end)

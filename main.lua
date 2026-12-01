@@ -62,7 +62,8 @@ local DEFAULT_SETTINGS = {
     browse_scope_name = nil,
     -- Libraries left out of everything this device lists: library id -> name. uchi/hidden.
     hidden_libraries = {},
-    shuffle = false,                 -- a running shuffle read: { series_id, seen } (uchi/shuffle)
+    shuffle = false,                 -- a running shuffle read: { series_id, seen, library } (uchi/shuffle)
+    shuffle_library_last = "",       -- the library last chosen for one ("" = all), offered first
     hidden_series = {},              -- series id -> true, the series of those libraries
     hidden_series_at = 0,
     adult_libraries = {},            -- library id -> true, from /api/libraries
