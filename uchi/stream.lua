@@ -94,6 +94,27 @@ function StreamViewer:onTap(_, ges)
     return ImageViewer.onTap(self, _, ges)
 end
 
+--[[
+    ImageViewer closes on a swipe down (when the page is fitted, which a streamed page always is) and on any
+    multiswipe. A streamed chapter usually sits over a chapter open in the reader, so a stray swipe -- reaching
+    for the menu, say -- dropped the reader into THAT chapter, often on its last page, where the next tap
+    went on to its next chapter: tapping Rosen Garten Saga "opened" Dorohedoro (2026-12-11). Here a swipe
+    down shows the viewer's controls (Close among them), the zoom strips at the edges keep working, and a
+    multiswipe does nothing; Close and the Back key still leave.
+--]]
+function StreamViewer:onSwipe(arg, ges)
+    if Tap.swipeCloses(ges, Screen:getWidth()) then
+        self.buttons_visible = true
+        self:update()
+        return true
+    end
+    return ImageViewer.onSwipe(self, arg, ges)
+end
+
+function StreamViewer:onMultiSwipe()
+    return true
+end
+
 --- The screen turned, or the two-page setting changed: a landscape screen shows two pages where a portrait one
 -- shows one, and ImageViewer cannot be told its screen changed.
 function StreamViewer:refreshScreen()

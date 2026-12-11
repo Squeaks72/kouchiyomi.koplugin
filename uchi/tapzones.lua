@@ -92,4 +92,12 @@ function Tap.refresh(plugin)
     if view and type(view.setupTouchZones) == "function" then pcall(view.setupTouchZones, view) end
 end
 
+--- Would KOReader's ImageViewer take this swipe as "close"? It closes on a swipe south away from its zoom strips
+-- (the outer eighths of the width). The stream viewer turns that one into "show the controls" (uchi/stream).
+function Tap.swipeCloses(ges, width)
+    if not (type(ges) == "table" and ges.direction == "south" and type(ges.pos) == "table" and width) then return false end
+    local x = tonumber(ges.pos.x)
+    return x ~= nil and x >= width / 8 and x <= width * 7 / 8
+end
+
 return Tap

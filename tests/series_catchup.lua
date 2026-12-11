@@ -134,5 +134,28 @@ s:promptSeriesCatchUp(ui, true)
 check("a manual ask searches the whole series", s.asked_with == nil, s.asked_with and s.asked_with.id)
 check("and does not jump backwards", #shown == 0, #shown)
 
+-- 2026-12-11: a streamed chapter (Rosen Garten Saga) on screen over this one. Waking the Kobo ran the catch-up for
+-- the chapter underneath (Dorohedoro) and opened its further chapter over the one being read. Not while streaming.
+do
+    Sync.catchup_declined = {}
+    shown, opened = {}, {}
+    local streamed = { current_viewer = { _closed = false } }
+    stubs["uchi/stream"] = streamed
+    package.loaded["uchi/stream"] = nil
+    local s2, ui2 = device(230, chapter(235, { page = 8, completed = false }), "furthest")
+    s2:syncOnOpen(ui2)
+    check("streaming: no catch-up dialog", #shown == 0, #shown)
+    check("streaming: nothing opened", #opened == 0, opened[1])
+    check("streaming: the reason is recorded", s2.plugin.last_catchup == "streaming another chapter", s2.plugin.last_catchup)
+    s2:promptSeriesCatchUp(ui2, true)
+    check("streaming: asked by hand still answers", #shown == 1, #shown)
+    shown = {}
+    streamed.current_viewer._closed = true
+    s2:syncOnOpen(ui2)
+    check("viewer closed: the catch-up is back", #shown == 1, #shown)
+    stubs["uchi/stream"] = nil
+    package.loaded["uchi/stream"] = nil
+end
+
 print(string.format("\n%d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

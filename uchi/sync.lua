@@ -489,6 +489,13 @@ function Sync:promptSeriesCatchUp(ui, is_manual, current_book)
         if not self.plugin.settings.sync_progress then return decline("progress sync off") end
     end
     if not self.plugin.api or not ui or not ui.document then return decline("no document") end
+    -- A streamed chapter is on screen over this one: what is being read is that, so a wake-up or reconnect
+    -- must not open this series' further chapter over it.
+    if not is_manual then
+        local ok, S = pcall(require, "uchi/stream")
+        local viewer = ok and type(S) == "table" and S.current_viewer
+        if type(viewer) == "table" and not viewer._closed then return decline("streaming another chapter") end
+    end
     local filepath = ui.document.file
     local book_id = filepath and self:getOrMatchBook(filepath)
     if not book_id then

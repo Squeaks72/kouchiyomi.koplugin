@@ -46,5 +46,10 @@ plugin.current_book_id = nil
 view.inverse_reading_order = true
 check("hook: not an Uchiyomi chapter, not touched", view:getTapZones() == "kf")
 check("hook is installed once", (function() T.install(plugin, { view = view }); return view.set_up == 1 end)())
+-- a swipe down would close the stream viewer (and drop the reader into the chapter underneath)
+check("swipe down mid-screen is ImageViewer's close", T.swipeCloses({ direction = "south", pos = { x = 500 } }, 1264))
+check("swipe down on a zoom strip is zoom, not close", not T.swipeCloses({ direction = "south", pos = { x = 50 } }, 1264) and not T.swipeCloses({ direction = "south", pos = { x = 1250 } }, 1264))
+check("other directions are not close", not T.swipeCloses({ direction = "north", pos = { x = 500 } }, 1264) and not T.swipeCloses({ direction = "east", pos = { x = 500 } }, 1264))
+check("no gesture, no close", not T.swipeCloses(nil, 1264) and not T.swipeCloses({ direction = "south" }, 1264))
 print(string.format("%d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

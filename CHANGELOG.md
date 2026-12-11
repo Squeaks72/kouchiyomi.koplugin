@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.37.1 — 2026-12-11
+- **Fixed: opening a streamed chapter could land you in a different series** (tapping Rosen Garten Saga "opened"
+  Dorohedoro). A swipe down, or any multi-finger swipe, closed the streamed chapter and showed the chapter open in
+  the reader underneath, often on its last page, so the next tap went on to that series' next chapter. In a streamed
+  chapter a swipe down now shows the viewer's controls (Close is there), and a multi-finger swipe does nothing.
+- While a streamed chapter is on screen, waking the device or reconnecting no longer offers (or opens) "Uchiyomi
+  left off further on" for the chapter underneath. Asking by hand still works.
+
 ## 0.37.0 — 2026-11-30
 - **Shuffle read asks which library**: all of them or one, with your last choice first. The choice holds for the whole
   read, both for "Different series" and when a series ends. With all libraries, "Different series" stays in the library
