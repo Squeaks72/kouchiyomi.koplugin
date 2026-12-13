@@ -92,6 +92,15 @@ function Tap.refresh(plugin)
     if view and type(view.setupTouchZones) == "function" then pcall(view.setupTouchZones, view) end
 end
 
+--- A sideways swipe in the stream viewer: "next", "prev", or nil (not sideways, or the page is zoomed: then it pans).
+-- Left-to-right: swiping west (finger moving left) goes on, as in KOReader's reader; right-to-left: east goes on.
+function Tap.swipeTurn(ges, rtl, scale_factor)
+    if type(ges) ~= "table" or (scale_factor ~= nil and scale_factor ~= 0) then return nil end
+    if ges.direction == "west" then return rtl and "prev" or "next" end
+    if ges.direction == "east" then return rtl and "next" or "prev" end
+    return nil
+end
+
 --- Would KOReader's ImageViewer take this swipe as "close"? It closes on a swipe south away from its zoom strips
 -- (the outer eighths of the width). The stream viewer turns that one into "show the controls" (uchi/stream).
 function Tap.swipeCloses(ges, width)

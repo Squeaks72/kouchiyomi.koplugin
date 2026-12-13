@@ -47,6 +47,16 @@ local StreamViewer = ImageViewer:extend{
 
 function StreamViewer:switchToImageNum(n)
     ImageViewer.switchToImageNum(self, n)
+    -- ImageViewer repaints with "ui", which UIManager never promotes to a flash, so ghosting built up for a whole
+    -- chapter. Flash every N turns, N being KOReader's own "full refresh rate" (night mode's when it is on; 0 = never).
+    local every = tonumber(UIManager.FULL_REFRESH_COUNT) or 6
+    if every > 0 then
+        self._turns = (self._turns or 0) + 1
+        if self._turns >= every then
+            self._turns = 0
+            UIManager:setDirty(self, "full")
+        end
+    end
     if self.stream then self.stream:onPageShown(self, n) end
 end
 
@@ -85,6 +95,15 @@ function StreamViewer:onTap(_, ges)
         or (self.with_title_bar and self.frame_elements and ges.pos.y < self.frame_elements[1]:getSize().h) then
         return ImageViewer.onTap(self, _, ges)
     end
+    -- The top strip is the controls, as the reader's menu zone is: with a tap-zone width chosen, next and back
+    -- cover the whole width, and the controls (and Shuffle's "Different series") were out of reach.
+    if ges.pos.y < Screen:getHeight() / 8 then
+        local book = self.book
+        if book and Shuffle.isActive(plugin, book.seriesId) then return self.stream:shuffleMenu(self, _, ges) end
+        self.buttons_visible = not self.buttons_visible
+        self:update()
+        return true
+    end
     local where = Tap.streamTarget(plugin.settings, self.st.rtl, ges.pos.x / Screen:getWidth())
     if where == "next" then return self:onShowNextImage() end
     if where == "prev" then return self:onShowPrevImage() end
@@ -108,6 +127,11 @@ function StreamViewer:onSwipe(arg, ges)
         self:update()
         return true
     end
+    -- A sideways swipe turns the page, as it does in the reader (and follows the reading direction); on a zoomed page
+    -- it still pans.
+    local turn = Tap.swipeTurn(ges, self.st and self.st.rtl, self.scale_factor)
+    if turn == "next" then return self:onShowNextImage() end
+    if turn == "prev" then return self:onShowPrevImage() end
     return ImageViewer.onSwipe(self, arg, ges)
 end
 
@@ -387,7 +411,13 @@ function Stream:promptNext(book, viewer)
     if not self.plugin.api then return end
     local sync = self.plugin.sync
     local lfs = require("libs/libkoreader-lfs")
-    local nxt, err, code = sync:cacheNextChapterFor(book.id)
+    local known = (self.plugin.settings.next_chapter_cache or {})[tostring(book.id)]
+    local nxt, err, code
+    if type(known) == "table" and known.id then
+        nxt = known
+    else
+        nxt, err, code = sync:cacheNextChapterFor(book.id)
+    end
     if not nxt and code == nil then
         -- No answer at all (Wi-Fi asleep, a timeout) is not "no next chapter": what read-ahead learned earlier
         -- still says which one it is. It used to read as the end of the series -- and in a shuffle read, as
@@ -423,9 +453,7 @@ function Stream:promptNext(book, viewer)
         if viewer and not viewer._closed then viewer:onClose() end
     end
     local function open_file(path)
-        UIManager:nextTick(function()
-            require("apps/filemanager/filemanagerutil").openFile(self.plugin.ui, path)
-        end)
+        require("uchi/sync").openAt(self.plugin.ui, path)
     end
     local function stream_next()
         close()

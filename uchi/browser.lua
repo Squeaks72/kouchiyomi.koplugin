@@ -955,7 +955,7 @@ function UchiBrowser:showOfflineBooksInSeries(grp, title)
             callback = function()
                 UIManager:nextTick(function()
                     UIManager:close(self)
-                    require("apps/filemanager/filemanagerutil").openFile(ui, path)
+                    require("uchi/sync").openAt(ui, path)
                 end)
             end,
             hold_callback = function() self:onOfflineBookHold(info) end,

@@ -17,6 +17,7 @@ end
 package.preload["uchi/adult"] = function() return { inAdultLibrary = function(_, sid) return sid == "adult" end } end
 local Sync = { usableChapter = function(path) return path == "/here.cbz" end }
 Sync.requestGoto = function(path, page) Sync.asked = { path, page }; Sync.pending_goto_page = page end
+Sync.openAt = function(_ui, path) opened[#opened + 1] = path end
 package.preload["uchi/sync"] = function() return Sync end
 
 local Shuffle = require("uchi/shuffle")

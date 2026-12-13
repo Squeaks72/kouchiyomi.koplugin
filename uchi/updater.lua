@@ -6,9 +6,10 @@
     A private repository needs a token with read access to its contents
     (Settings -> Plugin update -> GitHub token); a public one needs nothing.
 
-    Files are written to a staging folder first and only moved into place once
-    every file downloaded, so a dropped connection cannot leave a half-updated
-    plugin. The previous files are kept in `.backup/` until the next update.
+    Files are written to a staging folder and installed at the next start of
+    KOReader, before any of the plugin's modules load (Updater.applyStaged), so
+    neither a dropped connection nor a running session can mix two versions.
+    The previous files are kept in `.backup/` until the next update.
 --]]
 
 local http = require("socket.http")
@@ -138,73 +139,131 @@ local function skipped(path)
     return false
 end
 
---- Download the tracked branch into place. progress_cb(done, total, path) optional.
--- Returns true, version  or  nil, err.
+--[[
+    Download the tracked branch, ready to be installed at the next start. Returns true, version  or  nil, err.
+
+    2026-12-12 audit, every point of which could leave a plugin that no longer loads:
+      * one commit: the branch is resolved to a commit first and every file is read at that commit (each used to be
+        read from the moving branch, so a push during the download installed a mix of two versions);
+      * files come from raw.githubusercontent.com, which has no rate limit (the API allows 60 requests an hour, and an
+        update was 48 of them), with the API as the fallback; each is checked against the size the tree gives;
+      * every staged file is written, checked, and forced to the card (the Kobo's FAT loses unsynced files on a freeze,
+        which is how 0-byte chapters happened in 0.35.1), and the manifest is written last: no manifest, no update;
+      * nothing is swapped while KOReader runs. Modules already loaded are the old version and lazily required ones
+        would have been the new one (the 0.34.1 class of crash); the swap happens at the next start, before any
+        plugin module is loaded (Updater.applyStaged, called from the top of main.lua), and resumes if interrupted.
+--]]
 function Updater:update(progress_cb)
-    local lfs = require("libs/libkoreader-lfs")
     local root = self.plugin.path
-    local tree_url = string.format("%s/repos/%s/git/trees/%s?recursive=1", API, self:repo(), self:ref())
-    local body, err = fetch(tree_url, self:token())
+    local token = self:token()
+    local sha_body, serr = fetch(string.format("%s/repos/%s/commits/%s", API, self:repo(), self:ref()), token,
+        "application/vnd.github.sha")
+    local sha = sha_body and sha_body:match("^%s*(%x+)%s*$")
+    if not sha then return nil, "resolving " .. self:ref() .. ": " .. tostring(serr or "no commit") end
+    local body, err = fetch(string.format("%s/repos/%s/git/trees/%s?recursive=1", API, self:repo(), sha), token)
     if not body then return nil, "listing files: " .. tostring(err) end
     local ok, tree = pcall(JSON.decode, body)
     if not ok or type(tree) ~= "table" or type(tree.tree) ~= "table" then return nil, "unexpected tree answer" end
+    -- A cut-short listing would have the sweep at install move away every file it does not name.
+    if tree.truncated then return nil, "the repository listing came back incomplete" end
     local files = {}
     for _i, node in ipairs(tree.tree) do
-        if node.type == "blob" and not skipped(node.path) then table.insert(files, node.path) end
+        if node.type == "blob" and not skipped(node.path) then table.insert(files, node) end
     end
     if #files == 0 then return nil, "no files in the repository tree" end
+    local has_main = false
+    for _i, node in ipairs(files) do if node.path == "main.lua" then has_main = true end end
+    if not has_main then return nil, "the repository has no main.lua" end
 
+    local Zip = require("uchi/zip")
     local stage = root .. "/.update-tmp"
     rm_tree(stage)
     ensure_dir(stage)
     local remote_version
-    for i, path in ipairs(files) do
+    local function esc(path)
+        return (path:gsub("[^%w%-%._~/]", function(c) return string.format("%%%02X", c:byte()) end))
+    end
+    for i, node in ipairs(files) do
+        local path = node.path
         if progress_cb then progress_cb(i, #files, path) end
-        local raw_url = string.format("%s/repos/%s/contents/%s?ref=%s", API, self:repo(),
-            path:gsub("[^%w%-%._~/]", function(c) return string.format("%%%02X", c:byte()) end), self:ref())
-        local data, ferr = fetch(raw_url, self:token(), "application/vnd.github.raw+json")
+        local data, ferr = fetch(string.format("https://raw.githubusercontent.com/%s/%s/%s", self:repo(), sha, esc(path)), token)
         if not data then
+            data, ferr = fetch(string.format("%s/repos/%s/contents/%s?ref=%s", API, self:repo(), esc(path), sha), token,
+                "application/vnd.github.raw+json")
+        end
+        if not data then rm_tree(stage); return nil, path .. ": " .. tostring(ferr) end
+        if tonumber(node.size) and #data ~= tonumber(node.size) then
             rm_tree(stage)
-            return nil, path .. ": " .. tostring(ferr)
+            return nil, string.format("%s: got %d bytes, expected %d", path, #data, tonumber(node.size))
         end
         if path == "_meta.lua" then remote_version = parse_version(data) end
         local dest = stage .. "/" .. path
         ensure_dir(dest:match("(.*)/[^/]+$"))
         local f, werr = io.open(dest, "wb")
         if not f then rm_tree(stage); return nil, "write " .. path .. ": " .. tostring(werr) end
-        f:write(data)
+        local wrote, wferr = f:write(data)
+        if not wrote then f:close(); rm_tree(stage); return nil, "write " .. path .. ": " .. tostring(wferr) end
+        Zip.sync_file(f)
         f:close()
+        Zip.sync_dir(dest)
     end
+    -- The commit point: the list of what to install, written once everything else is safely on the card.
+    local list = {}
+    for _i, node in ipairs(files) do table.insert(list, node.path) end
+    local mf, merr = io.open(stage .. "/.manifest.tmp", "wb")
+    if not mf then rm_tree(stage); return nil, "write manifest: " .. tostring(merr) end
+    mf:write(table.concat(list, "\n"), "\n")
+    Zip.sync_file(mf)
+    mf:close()
+    os.rename(stage .. "/.manifest.tmp", stage .. "/.manifest")
+    Zip.sync_dir(stage .. "/.manifest")
+    self.plugin.settings.update_staged = remote_version or sha:sub(1, 7)
+    self.plugin:saveSettings(true)
+    return true, remote_version
+end
 
-    -- Everything downloaded: swap in. Keep one backup of the previous files.
-    local backup = root .. "/.backup"
-    rm_tree(backup)
-    ensure_dir(backup)
-    for _i, path in ipairs(files) do
-        local cur = root .. "/" .. path
-        if lfs.attributes(cur, "mode") == "file" then
-            ensure_dir((backup .. "/" .. path):match("(.*)/[^/]+$"))
-            os.rename(cur, backup .. "/" .. path)
+--[[
+    Install a staged update, if there is one: called at the very top of main.lua, before any uchi/ module is loaded,
+    so nothing of the old version is running. Every step can be repeated, so a start interrupted halfway finishes the
+    job on the next one: a file is moved to .backup/ only while its staged copy is still waiting, and the manifest
+    goes last. Pure Lua + lfs on purpose (nothing else of the plugin is loaded yet).
+--]]
+function Updater.applyStaged(root)
+    local lfs = require("libs/libkoreader-lfs")
+    local stage, backup = root .. "/.update-tmp", root .. "/.backup"
+    local mf = io.open(stage .. "/.manifest", "rb")
+    if not mf then return false end
+    local list = {}
+    for line in mf:lines() do if line ~= "" then table.insert(list, line) end end
+    mf:close()
+    local function mkdirs(dir)
+        local acc = ""
+        for part in dir:gmatch("[^/]+") do
+            acc = acc .. "/" .. part
+            if lfs.attributes(acc, "mode") ~= "directory" then lfs.mkdir(acc) end
         end
     end
-    for _i, path in ipairs(files) do
-        local dest = root .. "/" .. path
-        ensure_dir(dest:match("(.*)/[^/]+$"))
-        local okr, rerr = os.rename(stage .. "/" .. path, dest)
-        if not okr then
-            logger.err("kouchiyomi updater: could not place", path, rerr)
-            -- roll back what we can
-            for _j, p2 in ipairs(files) do
-                local b = backup .. "/" .. p2
-                if lfs.attributes(b, "mode") == "file" then os.rename(b, root .. "/" .. p2) end
-            end
-            rm_tree(stage)
-            return nil, "install failed at " .. path .. "; previous files restored"
-        end
+    -- A new update replaces the backup of the one before; a resumed one keeps what it already moved there.
+    if not io.open(stage .. "/.applying", "rb") then
+        rm_tree(backup)
+        local m = io.open(stage .. "/.applying", "wb"); if m then m:write("1"); m:close() end
     end
-    -- Remove Lua files the repository no longer has (excluding tests/backup/staging).
+    mkdirs(backup)
     local keep = {}
-    for _i, path in ipairs(files) do keep[path] = true end
+    for _i, path in ipairs(list) do
+        keep[path] = true
+        local staged, dest = stage .. "/" .. path, root .. "/" .. path
+        if lfs.attributes(staged, "mode") == "file" then
+            mkdirs((dest:match("(.*)/[^/]+$")))
+            if lfs.attributes(dest, "mode") == "file" then
+                mkdirs(((backup .. "/" .. path):match("(.*)/[^/]+$")))
+                os.remove(backup .. "/" .. path)
+                os.rename(dest, backup .. "/" .. path)
+            end
+            os.rename(staged, dest)
+        end
+    end
+    -- Lua files the repository no longer has go to the backup too.
     local function sweep(dir, rel)
         for name in lfs.dir(dir) do
             if name ~= "." and name ~= ".." then
@@ -219,9 +278,7 @@ function Updater:update(progress_cb)
     end
     pcall(sweep, root, nil)
     rm_tree(stage)
-    self.plugin.settings.update_installed_at = os.time()
-    self.plugin:saveSettings()
-    return true, remote_version
+    return true
 end
 
 --- Interactive flow: check, then offer to install and restart.
@@ -275,7 +332,7 @@ function Updater:install()
         local Device = require("device")
         local ConfirmBox = require("ui/widget/confirmbox")
         UIManager:show(ConfirmBox:new{
-            text = T(_("kouchiyomi %1 installed. Restart KOReader now?"), tostring(res or "")),
+            text = T(_("kouchiyomi %1 is downloaded and installs when KOReader restarts. Restart now?"), tostring(res or "")),
             ok_text = _("Restart"),
             cancel_text = _("Later"),
             ok_callback = function()

@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.39.0 — 2026-12-12
+Reading and speed, from the same audit.
+- **Page turns no longer wait for the network.** Every fifth turn sent progress before the new page was drawn (up
+  to the request timeout on weak Wi-Fi). It now goes two seconds after the page is on screen, and never retries the
+  offline queue from a page turn.
+- **The next chapter opens sooner.** The chapter read-ahead already named is used instead of asking again, and
+  closing the finished chapter no longer re-sends the completion it just sent.
+- **Fixed a crash when a chapter finished downloading after you had moved on.** "Waiting for Ch. N to finish
+  downloading" could open the chapter on a reader that had closed. It now opens on whatever is on screen, there is
+  one wait per chapter, and tapping the message stops waiting (it used to open the chapter minutes later anyway).
+- **Waking the Kobo no longer fires dozens of requests.** A chapter Uchiyomi confirmed as read when you finished it is
+  removed without asking again when its grace period ends, and at most five are asked about per pass.
+- Streamed chapters: a full e-ink refresh every few pages, following KOReader's own "Full refresh rate" (ghosting
+  used to build up for the whole chapter); swiping sideways turns the page, following the reading direction; tapping
+  the top strip shows the controls (and Shuffle's "Different series") even with a custom tap-zone width.
+- **Plugin updates are safe to interrupt.** An update is pinned to one commit (it used to read each file from the
+  moving branch), downloads without using up GitHub's hourly limit, checks every file's size, forces each one to the
+  card, and installs at the next KOReader start before any of the plugin is loaded, so a session never runs half old,
+  half new. An interrupted install finishes at the following start.
+
 ## 0.38.0 — 2026-12-12
 From a full audit of the plugin. This release is about not losing or corrupting anything.
 - **A streamed chapter never opens on top of another chapter any more.** The reader goes back to the home screen

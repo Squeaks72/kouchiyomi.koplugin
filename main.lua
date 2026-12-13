@@ -9,6 +9,29 @@
 
 if not unpack then unpack = table.unpack end
 
+-- A plugin update downloaded earlier is installed now, before any of the modules below are loaded (uchi/updater).
+local kouchiyomi_installed_from
+do
+    local src = debug and debug.getinfo and debug.getinfo(1, "S").source or ""
+    local root = src:match("^@(.*)/main%.lua$")
+    if root then
+        local ok, err = pcall(function()
+            local f = io.open(root .. "/.update-tmp/.manifest", "rb")
+            if not f then return end
+            f:close()
+            if require("uchi/updater").applyStaged(root) then
+                -- What was loaded to do it is the old version: load the new one fresh.
+                package.loaded["uchi/updater"] = nil
+                require("logger").info("kouchiyomi: installed the staged update")
+                kouchiyomi_installed_from = root
+            end
+        end)
+        if not ok then require("logger").warn("kouchiyomi: installing the staged update failed:", tostring(err)) end
+    end
+end
+-- This file was replaced too: the plugin is the new main.lua, run now (KOReader's loader takes what dofile returns).
+if kouchiyomi_installed_from then return dofile(kouchiyomi_installed_from .. "/main.lua") end
+
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local UIManager = require("ui/uimanager")
 local InfoMessage = require("ui/widget/infomessage")
@@ -1088,10 +1111,15 @@ function Plugin:onEndOfBook()
     return handled or nil
 end
 
-function Plugin:_push()
+function Plugin:_push(from_turn)
+    if not from_turn and Plugin._turn_push then
+        -- Closing or sleeping with a turn's push still waiting: this push is that one.
+        UIManager:unschedule(Plugin._turn_push)
+        Plugin._turn_push = nil
+    end
     if not self.is_active or not self.current_book_id or not self.ui or not self.ui.document then return end
     if not Sync.movedSinceBaseline(self) then return end
-    self.sync:pushProgressForDocument(self.ui)
+    self.sync:pushProgressForDocument(self.ui, from_turn)
 end
 
 function Plugin:onPageUpdate(page)
@@ -1102,7 +1130,16 @@ function Plugin:onPageUpdate(page)
     local interval = tonumber(self.settings.push_interval) or 5
     if self.last_pushed_page and math.abs(page - self.last_pushed_page) < interval then return end
     self.last_pushed_page = page
-    self:_push()
+    -- After the page is on screen, not inside the turn: UIManager repaints once this event returns, so a push
+    -- here held the new page back for the whole request (up to the timeout on a weak link). Turning on within the
+    -- two seconds folds into one push, as the stream viewer does.
+    if Plugin._turn_push then UIManager:unschedule(Plugin._turn_push) end
+    Plugin._turn_push = function()
+        Plugin._turn_push = nil
+        if not self.is_active then return end
+        self:_push(true)
+    end
+    UIManager:scheduleIn(2, Plugin._turn_push)
 end
 
 function Plugin:onCloseDocument()

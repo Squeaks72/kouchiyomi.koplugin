@@ -193,9 +193,7 @@ function Shuffle.open(plugin, pick, how)
         if how.open_file then
             how.open_file(path)
         else
-            UIManager:nextTick(function()
-                require("apps/filemanager/filemanagerutil").openFile(plugin.ui, path)
-            end)
+            Sync.openAt(plugin.ui, path)
         end
     end
 

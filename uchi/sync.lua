@@ -73,6 +73,18 @@ function Sync.movedSinceBaseline(plugin)
     return cur ~= nil and cur ~= base
 end
 
+--- The UI to open a file from, asked when the open happens. A ui captured earlier may be a reader that has
+-- closed since (the chapter was left while a download finished): openFile on it is an error in a scheduled task,
+-- which KOReader does not catch, so it crashed.
+function Sync.liveUI(fallback)
+    local RUI = package.loaded["apps/reader/readerui"]
+    if RUI and RUI.instance and RUI.instance.document then return RUI.instance end
+    local FM = package.loaded["apps/filemanager/filemanager"]
+    if FM and FM.instance then return FM.instance end
+    if fallback and (fallback.document or fallback.file_chooser) then return fallback end
+    return nil
+end
+
 --- Open a downloaded chapter, at a page or "last". The chapter already open just turns to that page.
 function Sync.openAt(ui, path, page)
     local RUI = package.loaded["apps/reader/readerui"]
@@ -85,7 +97,9 @@ function Sync.openAt(ui, path, page)
     end
     if page then Sync.requestGoto(path, page) end
     UIManager:nextTick(function()
-        require("apps/filemanager/filemanagerutil").openFile(ui, path)
+        local target = Sync.liveUI(ui)
+        if not target then return end
+        require("apps/filemanager/filemanagerutil").openFile(target, path)
     end)
 end
 -- book_id -> target book_id the reader said no to, for as long as the reader
@@ -870,7 +884,7 @@ function Sync:markLocalBookComplete(book_id)
 end
 
 --- Push the open document's position. Buffers when offline.
-function Sync:pushProgressForDocument(ui)
+function Sync:pushProgressForDocument(ui, from_turn)
     if not self.plugin.settings.sync_progress then return end
     if not self.plugin.api or not ui or not ui.document then return end
     local filepath = ui.document.file
@@ -891,7 +905,9 @@ function Sync:pushProgressForDocument(ui)
         self:bufferOfflineProgress(book_id, cur, total, completed)
         return
     end
-    if next(self.plugin.settings.offline_progress_buffer or {}) then
+    -- Not from a page turn: opening, closing and reconnecting already flush the buffer, and doing it here made
+    -- every fifth turn wait on a request per buffered chapter.
+    if not from_turn and next(self.plugin.settings.offline_progress_buffer or {}) then
         self:flushOfflineProgress(false)
     end
     local ok, err = self.plugin.api:put_progress(book_id, cur, completed, false)
@@ -1420,17 +1436,37 @@ function Sync:openWhenReady(book, local_path, open_fn)
     local T = self.plugin.i18n.T
     local lfs = require("libs/libkoreader-lfs")
     local InfoMessage = require("ui/widget/infomessage")
-    local msg = InfoMessage:new{ text = T(_("Waiting for %1 to finish downloading..."), Labels.chapter(book)) }
+    -- One wait per chapter, and dismissing the message is "never mind": a second wait for the same chapter (the
+    -- next-chapter button pressed again) used to start a second poller, and a dismissed one still opened the
+    -- chapter minutes later over whatever was on screen.
+    local key = tostring(book.id)
+    Sync.waiting = Sync.waiting or {}
+    if Sync.waiting[key] then return end
+    local waiter = { cancelled = false }
+    Sync.waiting[key] = waiter
+    local msg
+    msg = InfoMessage:new{
+        text = T(_("Waiting for %1 to finish downloading... (tap to stop waiting)"), Labels.chapter(book)),
+        dismiss_callback = function() waiter.cancelled = true end,
+    }
     UIManager:show(msg)
     local tries = 0
+    local function done()
+        if Sync.waiting[key] == waiter then Sync.waiting[key] = nil end
+    end
     local function poll()
+        if waiter.cancelled then return done() end
         tries = tries + 1
         if Sync.usableChapter(local_path) then
+            done()
+            waiter.cancelled = true
             UIManager:close(msg)
             open_fn(local_path)
             return
         end
         if not self:isDownloading(book.id) or tries > 400 then
+            done()
+            waiter.cancelled = true
             UIManager:close(msg)
             self.plugin:notify(T(_("%1 did not finish downloading."), Labels.chapter(book)), "error")
             return
@@ -1585,11 +1621,12 @@ end
 --- Called when the reader moves on from a finished chapter: the file may go
 -- once Uchiyomi confirms the chapter is read and its grace period is up
 -- (processCleanup). Finishing a chapter again restarts that period.
-function Sync:scheduleCleanup(path, book_id)
+function Sync:scheduleCleanup(path, book_id, confirmed)
     if not path or not book_id then return end
     if self.plugin.settings.delete_read_on_advance == false then return end
     local pend = self.plugin.settings.pending_cleanup or {}
-    pend[path] = { id = tostring(book_id), ts = os.time() }
+    -- `confirmed`: Uchiyomi took the completion as this chapter ended, so when its time comes there is nothing to ask.
+    pend[path] = { id = tostring(book_id), ts = os.time(), confirmed = confirmed and true or nil }
     self.plugin.settings.pending_cleanup = pend
     self.plugin:saveSettings()
 end
@@ -1613,6 +1650,9 @@ function Sync:processCleanup()
     local keep_newest = tonumber(self.plugin.settings.keep_newest_chapters) or 0
     local now = os.time()
     local removed, changed = {}, false
+    -- At most a few questions per pass: a binge of 40 chapters comes due together a week later, and asking about
+    -- each in one go was ~40 sequential requests on waking (2026-12-11 server log). The rest wait for the next pass.
+    local asks = 0
     for path, entry in pairs(pend) do
         -- Entries written before grace periods existed carried the id alone.
         -- They start their period now rather than being swept on the upgrade.
@@ -1629,7 +1669,12 @@ function Sync:processCleanup()
             changed = true
         elseif verdict == "forget" then
             pend[path] = nil; changed = true
-        elseif verdict == "ask" then
+        elseif verdict == "ask" and entry.confirmed then
+            self:deleteDownloadedFile(path)
+            table.insert(removed, path:match("([^/]+)$") or path)
+            pend[path] = nil; changed = true
+        elseif verdict == "ask" and asks < 5 then
+            asks = asks + 1
             local book, _err, code = self.plugin.api:get_book(entry.id)
             if type(book) == "table" then
                 local rp = book.readProgress
@@ -1744,6 +1789,8 @@ function Sync:promptNextChapter(ui, show_native)
         local ok, err = self.plugin.api:put_progress(book_id, total, true, false)
         if ok then pushed = true else logger.warn("kouchiyomi: completion push failed:", tostring(err)) end
     end
+    -- Said: closing this chapter on its way to the next has nothing left to push.
+    if pushed then Sync.setBaseline(self.plugin, current_page(ui)) end
     if not pushed then self:bufferOfflineProgress(book_id, total, total, true) end
 
     local info = self:getOfflineBookInfo(filepath)
@@ -1756,10 +1803,8 @@ function Sync:promptNextChapter(ui, show_native)
     local function close() if dialog then UIManager:close(dialog) end end
     -- Moving on: the finished file may go once Uchiyomi has it as read.
     local function leave_for(path)
-        self:scheduleCleanup(filepath, book_id)
-        UIManager:nextTick(function()
-            require("apps/filemanager/filemanagerutil").openFile(ui, path)
-        end)
+        self:scheduleCleanup(filepath, book_id, pushed)
+        Sync.openAt(ui, path)
     end
     local default_row = {
         { text = _("Default action"), callback = function() close(); if show_native then show_native() end end },
@@ -1768,12 +1813,20 @@ function Sync:promptNextChapter(ui, show_native)
 
     -- 3. Which chapter is next, and where it is.
     local next_book, state, note, local_path
-    if online then
+    -- Read-ahead asked the server which chapter follows a few seconds after this one opened: that answer is used,
+    -- not asked again, so the next chapter is a request closer.
+    local known = (self.plugin.settings.next_chapter_cache or {})[tostring(book_id)]
+    if type(known) == "table" and known.id then
+        next_book = known
+    elseif online then
         local nb, err, code = self:cacheNextChapterFor(book_id)
         if nb then
             next_book = nb
-        elseif code == 404 or code == nil then
+        elseif code == 404 then
             state = "last"
+        elseif code == nil then
+            -- No answer is not "no next chapter": the cached answer below still knows which one it is.
+            note = _("Could not reach Uchiyomi.")
         else
             note = T(_("Uchiyomi did not answer (%1)."), tostring(err))
         end
