@@ -105,6 +105,7 @@ local DEFAULT_SETTINGS = {
     open_mode = "download",          -- download | stream | ask
     offer_stream = false,
     stream_adult_libraries = true,   -- a chapter of a series in an 18+ library is always streamed, never downloaded
+    series_open_mode = {},           -- series id -> download | stream | ask: a series' own choice, over both of the above
     auto_advance = true,             -- end of chapter: open the next one without asking when it is at hand
     prev_chapter_on_first_page = true, -- turning back from page 1 opens the previous chapter's last page
     read_ahead = 1,                  -- chapters to download in the background after opening one
@@ -307,7 +308,24 @@ end
     and per-series overrides that hide a series elsewhere do not come into it. `series` is optional; without it
     the series is looked up. `offline_only` never asks the server (an unknown series then counts as not 18+).
 --]]
+--- A series' own open mode (download | stream | ask), or nil when it follows the settings.
+function Plugin:seriesOpenMode(series_id)
+    local t = self.settings.series_open_mode
+    local m = series_id ~= nil and type(t) == "table" and t[tostring(series_id)] or nil
+    if m == "download" or m == "stream" or m == "ask" then return m end
+    return nil
+end
+
+function Plugin:setSeriesOpenMode(series_id, mode)
+    if series_id == nil then return end
+    if type(self.settings.series_open_mode) ~= "table" then self.settings.series_open_mode = {} end
+    self.settings.series_open_mode[tostring(series_id)] = mode
+    self:saveSettings()
+end
+
 function Plugin:openModeFor(book, series, offline_only)
+    local own = book and self:seriesOpenMode(book.seriesId or book.series_id or (series and series.id))
+    if own then return own end
     local mode = self.settings.open_mode or "download"
     if self.settings.stream_adult_libraries == false or not book then return mode end
     local ok, in_adult = pcall(require("uchi/adult").inAdultLibrary, self, book.seriesId or book.series_id, series, offline_only)

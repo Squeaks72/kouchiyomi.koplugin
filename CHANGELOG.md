@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.41.0 — 2026-12-12
+- **Each series can choose how its chapters open.** Hold a series (or use Series actions in the reader) and pick
+  "Chapters: ...": follow the settings, always download, always stream, or ask every time. The choice beats both
+  the "When tapping a chapter" setting and "Stream 18+ library chapters", so an 18+ series can be kept on the device
+  (read-ahead included, and the "remove downloaded 18+ chapters" clean-up leaves it alone), and an ordinary one can
+  be streamed only. The 18+ privacy steps (history, statistics, sleep screen) still apply to it.
+
 ## 0.40.0 — 2026-12-12
 Finding something to read, from the same audit.
 - **"New chapters" is now what is actually new.** It is Uchiyomi's own Updates list in one request: the favourites

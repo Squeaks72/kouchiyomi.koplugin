@@ -2135,7 +2135,9 @@ function Sync:sweepAdultDownloads(is_manual)
     for _i, info in ipairs(self:getDownloadedBookInfos()) do
         if info.path ~= open_path then
             local verdict
-            if info.series_id then
+            if info.series_id and self.plugin:seriesOpenMode(info.series_id) == "download" then
+                verdict = false -- downloaded on purpose: the series was set to "Always download"
+            elseif info.series_id then
                 verdict = Adult.knownSeries(self.plugin, info.series_id)
                 if verdict == nil then
                     local series = self.plugin.api:get_series_quiet(info.series_id)

@@ -161,4 +161,19 @@ load({ open_mode = "download" })
 assert(p:openModeFor(nil) == "download", "no chapter, ordinary mode")
 assert(p:openModeFor({ seriesId = "a" }, { id = "a", libraryId = "L2" }) == "stream", "a given series DTO is trusted over a lookup")
 
+-- 10. a series' own choice beats both the open mode and the 18+ rule
+load({ open_mode = "download" })
+p:setSeriesOpenMode("x", "download")
+assert(p:openModeFor(hot) == "download", "an 18+ series set to always download downloads")
+assert(p:openModeFor(hot, nil, true) == "download", "offline too")
+p:setSeriesOpenMode("a", "stream")
+assert(p:openModeFor(normal) == "stream", "an ordinary series set to always stream streams")
+assert(p:openModeFor({ series_id = "a" }) == "stream", "a downloaded chapter's series_id counts")
+assert(p:openModeFor({}, { id = "a" }) == "stream", "and so does the series passed alongside")
+assert(store.series_open_mode and store.series_open_mode.x == "download", "saved")
+p:setSeriesOpenMode("x", nil)
+assert(p:openModeFor(hot) == "stream", "back to following the settings")
+p.settings.series_open_mode = { a = "bogus" }
+assert(p:openModeFor(normal) == "download", "an unknown value is ignored")
+
 print("all reading-direction / chapter-default assertions passed")

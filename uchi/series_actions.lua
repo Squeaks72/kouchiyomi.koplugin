@@ -384,6 +384,47 @@ end
       open_series(series)     enables "Open series"
     Paired rows keep it short enough to fit a small screen without scrolling.
 --]]
+--- What tapping a chapter of this series does: follow the settings, or the series' own choice. For an 18+ series
+-- "Always download" is the way to keep it on the device (the 18+ sweep leaves it alone too).
+function SA.choose_open_mode(plugin, series, hooks)
+    local _ = plugin.i18n._
+    local ButtonDialog = require("ui/widget/buttondialog")
+    local cur = plugin:seriesOpenMode(series.id)
+    local dialog
+    local function opt(value, label)
+        return { {
+            text = (cur == value and "\u{2713} " or "") .. label,
+            align = "left",
+            callback = function()
+                UIManager:close(dialog)
+                plugin:setSeriesOpenMode(series.id, value)
+                if hooks and hooks.changed then hooks.changed("open_mode", series) end
+            end,
+        } }
+    end
+    dialog = ButtonDialog:new{
+        title = plugin.i18n.T(_("Chapters of %1"), SA.title(series)),
+        shrink_unneeded_width = true,
+        buttons = {
+            opt(nil, _("Follow the settings")),
+            opt("download", _("Always download")),
+            opt("stream", _("Always stream")),
+            opt("ask", _("Ask every time")),
+            { { text = _("Cancel"), align = "center", callback = function() UIManager:close(dialog) end } },
+        },
+    }
+    UIManager:show(dialog)
+end
+
+--- The label for the series' open-mode row.
+function SA.open_mode_label(plugin, series)
+    local _ = plugin.i18n._
+    local m = plugin:seriesOpenMode(series.id)
+    local what = m == "download" and _("always download") or m == "stream" and _("always stream")
+        or m == "ask" and _("ask") or _("follow settings")
+    return plugin.i18n.T(_("Chapters: %1..."), what)
+end
+
 function SA.rows(plugin, series, hooks, close)
     local _ = plugin.i18n._
     hooks = hooks or {}
@@ -411,6 +452,9 @@ function SA.rows(plugin, series, hooks, close)
     end
     if hooks.open_series then row(item(_("Open series"), function() hooks.open_series(series) end, { align = "left" })) end
     row(item(_("Download next unread chapters..."), function() SA.download_next(plugin, series, hooks) end, { align = "left" }))
+    if plugin.seriesOpenMode then
+        row(item(SA.open_mode_label(plugin, series), function() SA.choose_open_mode(plugin, series, hooks) end, { align = "left" }))
+    end
     row(
         item(SA.is_favorite(series) and _("Remove from favourites") or _("Add to favourites"), function() SA.toggle_favorite(plugin, series, hooks) end),
         item(_("Add to list..."), function() SA.add_to_list(plugin, series, hooks) end))

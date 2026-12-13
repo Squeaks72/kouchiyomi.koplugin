@@ -324,7 +324,7 @@ function Menu:readingMenu()
         mode_item("ask", _("Ask every time")),
         {
             text = _("Stream 18+ library chapters"),
-            help_text = _("A chapter of any series in a library marked 18+ is always streamed from the server instead of downloaded, whatever the setting above says, so nothing from those libraries is kept on the device. Only the library decides. A series the plugin has not seen yet counts as not 18+ until it has."),
+            help_text = _("A chapter of any series in a library marked 18+ is always streamed from the server instead of downloaded, whatever the setting above says, so nothing from those libraries is kept on the device. Only the library decides, unless a series has its own choice (hold a series: Chapters). A series the plugin has not seen yet counts as not 18+ until it has."),
             checked_func = function() return p.settings.stream_adult_libraries ~= false end,
             keep_menu_open = true,
             callback = function() p.settings.stream_adult_libraries = not (p.settings.stream_adult_libraries ~= false); p:saveSettings() end,
