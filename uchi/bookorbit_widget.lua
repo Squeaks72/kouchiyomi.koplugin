@@ -194,6 +194,10 @@ function Widget.cards(saved, def, dismissed, cover_of)
             elseif def.source == "device" then
                 action = { kind = "kouchiyomi-file", path = b.path }
                 sub = T(_("%1 ready"), b.count)
+            elseif def.source == "updates" then
+                -- A new episode is something to read: the tap opens it (the first unread chapter), not the series.
+                action = { kind = "kouchiyomi-next", series_id = b.id }
+                sub = b.newCount and T(_("+%1 new"), b.newCount) or nil
             else
                 action = { kind = "kouchiyomi-series", series_id = b.id }
                 sub = b.newCount and T(_("+%1 new"), b.newCount) or nil
@@ -410,12 +414,28 @@ local function open_series(plugin, series_id)
     end)
 end
 
+--- Open a series' first unread chapter, or the series itself when it is all read (or the server cannot say).
+local function open_next(plugin, menu, series_id)
+    require("ui/network/manager"):runWhenOnline(function()
+        local InfoMessage = require("ui/widget/infomessage")
+        local msg = InfoMessage:new{ text = _("Finding the next chapter...") }
+        UIManager:show(msg)
+        UIManager:forceRePaint()
+        local ok, book = pcall(plugin.sync.getNextUnreadBook, plugin.sync, { id = series_id })
+        UIManager:close(msg)
+        if ok and type(book) == "table" and book.id then return open_chapter(plugin, menu, book) end
+        open_series(plugin, series_id)
+    end)
+end
+
 --- Handles these widgets' taps. True when the action was one of ours.
 function Widget.run(menu, action)
     local plugin = Widget.plugin
     if not plugin then return false end
     if action.kind == "kouchiyomi-open" then
         open_chapter(plugin, menu, action.book)
+    elseif action.kind == "kouchiyomi-next" then
+        open_next(plugin, menu, action.series_id)
     elseif action.kind == "kouchiyomi-series" then
         open_series(plugin, action.series_id)
     elseif action.kind == "kouchiyomi-file" then

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.40.0 — 2026-12-12
+Finding something to read, from the same audit.
+- **"New chapters" is now what is actually new.** It is Uchiyomi's own Updates list in one request: the favourites
+  with chapters added since you last looked, newest first, with "+N new" and how long ago. Tap opens the first
+  unread chapter. The old view (every favourite with anything unread, a request per favourite) is still there as
+  "Unread in favourites".
+- **A series opens with a "Continue" card on top.** It is the chapter you are part-way through, or the next unread
+  one, so a long series no longer means paging through a list to find your place. There is no card for a series you
+  have not started (the list starts there anyway) or have finished.
+- **Discover:** a new home tile with the rest of Uchiyomi's Home (Pick back up, Hidden gems, Most popular, Recently
+  added, Recently updated). It comes from the home answer already fetched, so it costs no extra request.
+- On the BookOrbit board, tapping a **New episodes** card opens the new chapter instead of the series page.
+
 ## 0.39.0 — 2026-12-12
 Reading and speed, from the same audit.
 - **Page turns no longer wait for the network.** Every fifth turn sent progress before the new page was drawn (up

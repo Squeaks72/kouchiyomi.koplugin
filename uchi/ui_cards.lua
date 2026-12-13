@@ -235,6 +235,8 @@ end
 Cards.TILE_ICONS = {
     updates = "refresh-cw",
     favorites = "book-heart",
+    ["favorites-unread"] = "book-heart",
+    discover = "layers-2",
     bookmarks = "bookmark",
     recent = "clock",
     ["all-series"] = "layers-2",

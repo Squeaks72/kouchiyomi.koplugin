@@ -224,6 +224,13 @@ function UchiBrowser:autoSetViewMode(item_table)
     end
 end
 
+--- Pages to page through: the server's, plus room for any lead items (a series' Continue card) put before them.
+local function paginationPages(p)
+    local lead = p.lead and #p.lead or 0
+    if lead == 0 or not p.total_elements then return p.total_pages end
+    return math.max(p.total_pages, math.ceil((p.total_elements + lead) / p.page_size))
+end
+
 function UchiBrowser:setViewMode(mode, save_preference)
     if self.plugin.settings.show_covers == false then
         mode = "list"
@@ -237,7 +244,7 @@ function UchiBrowser:setViewMode(mode, save_preference)
     if mode == "grid" then
         self._recalculateDimen = function(s)
             _base_grid_recalc(s)
-            if s._pagination then s.page_num = s._pagination.total_pages end
+            if s._pagination then s.page_num = paginationPages(s._pagination) end
         end
         self.updateItems = function(s, select_number)
             s:_maybeLoadMore()
@@ -248,7 +255,7 @@ function UchiBrowser:setViewMode(mode, save_preference)
     else
         self._recalculateDimen = function(s)
             _base_list_recalc(s)
-            if s._pagination then s.page_num = s._pagination.total_pages end
+            if s._pagination then s.page_num = paginationPages(s._pagination) end
         end
         self.updateItems = function(s, select_number)
             s:_maybeLoadMore()
@@ -267,6 +274,7 @@ function UchiBrowser:setViewMode(mode, save_preference)
             p.server_page = 0
             local new_items = p.loader(0, new_size) or {}
             for i = #self.item_table, 1, -1 do self.item_table[i] = nil end
+            for _i, item in ipairs(p.lead or {}) do table.insert(self.item_table, item) end
             for _i, item in ipairs(new_items) do table.insert(self.item_table, item) end
             if #self.item_table == 0 then
                 table.insert(self.item_table, { text = self.plugin.i18n._("Nothing found") })
@@ -282,7 +290,7 @@ function UchiBrowser:_maybeLoadMore()
     local p = self._pagination
     if not p or not p.loader then return end
     if p.server_page + 1 >= p.total_pages then return end
-    if self.page * p.page_size > #self.item_table then
+    if self.page * p.page_size > #self.item_table - (p.lead and #p.lead or 0) then
         p.server_page = p.server_page + 1
         local new_items = p.loader(p.server_page, p.page_size)
         for _i, item in ipairs(new_items or {}) do table.insert(self.item_table, item) end
@@ -360,6 +368,12 @@ function UchiBrowser:_loadCatalog(args)
         table.insert(item_table, { text = args.empty_text or _("Nothing found") })
         total_pages = 1
     end
+    local lead = args.lead_func and #content > 0 and args.lead_func(content, total_pages) or nil
+    if lead and #lead > 0 then
+        for i = #lead, 1, -1 do table.insert(item_table, 1, finalize(lead[i])) end
+    else
+        lead = nil
+    end
     local push_opts = args.push_opts or {}
     if total_pages and total_pages > 1 then
         push_opts._pagination = {
@@ -383,6 +397,7 @@ function UchiBrowser:_loadCatalog(args)
             total_elements = total_elements or (total_pages * page_size),
             has_covers = effective_cover_type ~= nil,
             page_size = page_size,
+            lead = lead,
         }
     end
     self:pushCatalog(args.title or "", item_table, push_opts)
@@ -434,6 +449,7 @@ function UchiBrowser:_homeData(force)
     local data = { ts = os.time(), on_deck = {}, lists = {} }
     Hidden.refresh(p)
     local home = p.api:get_home()
+    if type(home) == "table" then data.home = home end
     if type(home) == "table" and type(home.onDeck) == "table" then
         data.on_deck = Hidden.withoutChapters(p, home.onDeck)
     else
@@ -576,7 +592,9 @@ function UchiBrowser:getHomeItemTable()
         table.insert(items, { text = _("Shuffle read"), kind = "shuffle", callback = function()
             require("uchi/shuffle").go(p, nil, { leave = function() UIManager:close(self) end })
         end })
-        table.insert(items, { text = _("New chapters (favourites)"), kind = "updates", callback = function() self:showUpdates() end })
+        table.insert(items, { text = _("New chapters"), kind = "updates", callback = function() self:showNewChapters() end })
+        table.insert(items, { text = _("Unread in favourites"), kind = "favorites-unread", callback = function() self:showUpdates() end })
+        table.insert(items, { text = _("Discover"), kind = "discover", callback = function() self:showDiscover() end })
         table.insert(items, { text = _("Favourites"), kind = "favorites", callback = function() self:showFavorites() end })
         table.insert(items, { text = _("Bookmarks"), kind = "bookmarks", callback = function() self:showBookmarks() end })
         table.insert(items, { text = _("Recently updated series"), kind = "recent", callback = function() self:showAllSeries("updated,desc", _("Recently updated series")) end })
@@ -701,15 +719,124 @@ function UchiBrowser:showFavorites()
     }
 end
 
+--[[
+    Discover: the rest of Uchiyomi's own Home, from the answer the browser home already fetched (no new request when
+    it is fresh) -- manga you put down a while ago, well-rated series you have not read, the most popular, the newest.
+--]]
+function UchiBrowser:showDiscover()
+    if not self.plugin.api then return end
+    local _ = self.plugin.i18n._
+    local p = self.plugin
+    local ok, data = pcall(self._homeData, self)
+    local home = ok and type(data) == "table" and data.home
+    if type(home) ~= "table" then
+        p:notify(_("Uchiyomi did not answer: ") .. tostring(not ok and data or "no home"), "error")
+        return
+    end
+    local sections = {
+        { field = "pickUp", chapters = true, title = _("Pick back up") },
+        { field = "gems", title = _("Hidden gems") },
+        { field = "popular", title = _("Most popular") },
+        { field = "new", title = _("Recently added") },
+        { field = "updated", title = _("Recently updated") },
+    }
+    local items, books, series = {}, {}, {}
+    for _i, sec in ipairs(sections) do
+        local list = type(home[sec.field]) == "table" and home[sec.field] or {}
+        list = sec.chapters and Hidden.withoutChapters(p, list) or Hidden.withoutSeries(p, list)
+        if #list > 0 then
+            table.insert(items, { text = sec.title, is_header = true, select_enabled = false })
+            for _j, e in ipairs(list) do
+                if type(e) == "table" and e.id then
+                    if sec.chapters then
+                        table.insert(books, e)
+                        table.insert(items, book_item(self, e, true))
+                    else
+                        table.insert(series, e)
+                        table.insert(items, series_item(self, e))
+                    end
+                end
+            end
+        end
+    end
+    if p.settings.show_covers ~= false then
+        pcall(p.cache.prefetchCovers, p.cache, books, "book")
+        pcall(p.cache.prefetchCovers, p.cache, series, "series")
+    else
+        for _i, it in ipairs(items) do it.cover_id = nil end
+    end
+    if #items == 0 then table.insert(items, { text = _("Nothing to suggest yet."), select_enabled = false }) end
+    self._pagination = nil
+    self:pushCatalog(_("Discover"), items, {})
+end
+
+--- Open a series' next unread chapter (resolved now: one request), else the series. For rows that name a series but
+-- mean "read on": new chapters, favourites.
+function UchiBrowser:openNextUnread(series)
+    local _ = self.plugin.i18n._
+    local InfoMessage = require("ui/widget/infomessage")
+    local msg = InfoMessage:new{ text = _("Finding the next chapter...") }
+    UIManager:show(msg)
+    UIManager:forceRePaint()
+    local book = self.plugin.sync:getNextUnreadBook(series)
+    UIManager:close(msg)
+    if not book then return self:showBooksInSeries(series) end
+    book.__series = series
+    book.seriesTitle = (book.seriesTitle ~= nil and book.seriesTitle ~= "") and book.seriesTitle or series_title(series)
+    self:onBookSelect(book)
+end
+
+--[[
+    New chapters: Uchiyomi's own Updates, in one request -- the favourites with chapters added since you last looked,
+    newest first, with how many. Tap reads on (the first unread chapter), hold has the series actions. This used to
+    be a request per favourite, listing every favourite with anything unread (a backlog, not what is new).
+--]]
+function UchiBrowser:showNewChapters()
+    if not self.plugin.api then return end
+    local _ = self.plugin.i18n._
+    local T = self.plugin.i18n.T
+    local p = self.plugin
+    self:_loadCatalog{
+        title = _("New chapters"),
+        fetch_func = function()
+            local res, err = p.api:get_updates()
+            if type(res) ~= "table" then return res, err end
+            local out = {}
+            for _i, u in ipairs(res.content or {}) do
+                local s = type(u) == "table" and u.series
+                if type(s) == "table" and s.id and not Hidden.isSeries(p, s.id, s) then
+                    s.__new = tonumber(u.newCount) or 0
+                    s.__latest = u.latestAt
+                    table.insert(out, s)
+                end
+            end
+            return { content = out, totalPages = 1 }
+        end,
+        item_builder = function(s)
+            local item = series_item(self, s)
+            item.callback = function() self:openNextUnread(s) end
+            local tags = {}
+            if s.__new > 0 then table.insert(tags, T(_("+%1 new"), s.__new)) end
+            local ago = Labels.ago and Labels.ago(s.__latest)
+            if ago then table.insert(tags, ago) end
+            if #tags > 0 then item.text = item.text .. "  [" .. table.concat(tags, " · ") .. "]" end
+            return item
+        end,
+        cover_type = "series",
+        empty_text = _("No new chapters in your favourites."),
+    }
+end
+
 --- For every favourite series with something left to read: its next unread
 -- chapter, series with newly added chapters first. Tap opens the chapter.
+-- A request per favourite: offered as "Unread in favourites", not as what is new.
 function UchiBrowser:showUpdates()
     if not self.plugin.api then return end
     local _ = self.plugin.i18n._
     local T = self.plugin.i18n.T
     local InfoMessage = require("ui/widget/infomessage")
     self:_loadCatalog{
-        title = _("Favourites: next unread"),
+        title = _("Unread in favourites"),
         fetch_func = function()
             local favs, err = self.plugin.api:get_favorites()
             if type(favs) ~= "table" then return favs, err end
@@ -879,8 +1006,43 @@ function UchiBrowser:showBooksInSeries(series, read_status)
         end,
         cover_type = "book",
         empty_text = _("No chapters"),
+        lead_func = (not filter) and function(first_page, total_pages)
+            local book = self:_nextToRead(series, first_page, total_pages)
+            if not book then return nil end
+            book.seriesTitle = book.seriesTitle or series_title(series)
+            book.__series = series
+            local item = book_item(self, book, false)
+            local rp = book.readProgress
+            local started = type(rp) == "table" and (tonumber(rp.page) or 0) > 0
+            item.text = (started and _("Continue") or _("Read next")) .. " \u{00B7} " .. item.text
+            item.is_lead = true
+            return { item }
+        end or nil,
         push_opts = { is_series = true, series = series, read_status = read_status },
     }
+end
+
+--- The chapter to read next in a series: the first one not finished, in reading order. Free when it is on the page
+-- already fetched; otherwise one or two requests (Sync:getNextUnreadBook starts near the server's read count). Nil
+-- when everything is read, or when nothing is read yet (then the list itself starts at the right place).
+function UchiBrowser:_nextToRead(series, first_page, total_pages)
+    local settings = self.plugin.settings
+    local any_read = false
+    for _i, b in ipairs(first_page) do
+        local rp = b.readProgress
+        local done = type(rp) == "table" and rp.completed
+        if done then
+            any_read = true
+        elseif not Whole.skips(settings, b) then
+            local started = type(rp) == "table" and (tonumber(rp.page) or 0) > 0
+            -- The first chapter unread with nothing read before it: the list's own top is the place to start.
+            if not any_read and not started and _i == 1 then return nil end
+            return b
+        end
+    end
+    if (total_pages or 1) <= 1 then return nil end
+    local ok, book = pcall(self.plugin.sync.getNextUnreadBook, self.plugin.sync, series)
+    return ok and type(book) == "table" and book or nil
 end
 
 function UchiBrowser:showFilterDialog(series, current)

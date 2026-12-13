@@ -18,6 +18,36 @@ local function any(s, patterns)
 end
 
 --- "Tome 01", "Berserk T41", "v01" are volumes; a chapter marker wins.
+--- "today", "yesterday", "3 d ago", "5 wk ago" for an ISO-8601 UTC time ("2026-12-10T08:00:00.000Z"), or nil.
+-- `now` (seconds, UTC) is for tests.
+function Labels.ago(iso, now)
+    if type(iso) ~= "string" then return nil end
+    local y, mo, d, h, mi, s = iso:match("^(%d+)-(%d+)-(%d+)T(%d+):(%d+):(%d+)")
+    if not y then
+        y, mo, d = iso:match("^(%d+)-(%d+)-(%d+)")
+        if not y then return nil end
+        h, mi, s = 0, 0, 0
+    end
+    -- Days since the epoch for a civil date (Howard Hinnant's algorithm): no os.time, which reads local time.
+    local function days(yy, mm, dd)
+        yy = mm <= 2 and yy - 1 or yy
+        local era = math.floor(yy / 400)
+        local yoe = yy - era * 400
+        local doy = math.floor((153 * (mm + (mm > 2 and -3 or 9)) + 2) / 5) + dd - 1
+        local doe = yoe * 365 + math.floor(yoe / 4) - math.floor(yoe / 100) + doy
+        return era * 146097 + doe - 719468
+    end
+    local t = days(tonumber(y), tonumber(mo), tonumber(d)) * 86400 + tonumber(h) * 3600 + tonumber(mi) * 60 + tonumber(s)
+    local age = math.floor(((now or os.time()) - t) / 86400)
+    local _ = require("uchi/i18n")._
+    local T = require("uchi/i18n").T
+    if age <= 0 then return _("today") end
+    if age == 1 then return _("yesterday") end
+    if age < 14 then return T(_("%1 d ago"), age) end
+    if age < 60 then return T(_("%1 wk ago"), math.floor(age / 7)) end
+    return T(_("%1 mo ago"), math.floor(age / 30))
+end
+
 function Labels.isVolumeName(name)
     if not name or name == "" then return false end
     local s = tostring(name):lower()

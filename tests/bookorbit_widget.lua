@@ -129,7 +129,7 @@ local ups = Widget.updatesFrom({
 check("a favorite with new chapters", #ups == 1 and ups[1].title == "One" and ups[1].newCount == 3, #ups)
 local up = Widget.cards(ups, Widget.ROWS[2])[1]
 check("says how many", up.sub == "+3 new", up.sub)
-check("and opens the series", up.action.kind == "kouchiyomi-series" and up.action.series_id == "s1")
+check("and opens its next chapter", up.action.kind == "kouchiyomi-next" and up.action.series_id == "s1")
 check("nothing new is an empty row", #Widget.updatesFrom(nil) == 0)
 
 -- On this device.
