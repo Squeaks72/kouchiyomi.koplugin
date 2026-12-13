@@ -224,13 +224,31 @@ function Plugin:init()
 end
 
 function Plugin:loadSettings()
+    --[[
+        One settings table for the whole KOReader session, shared by every instance of the plugin. KOReader
+        makes a new instance for the file manager and for each document, and for a moment two are alive; with a
+        table each, a delayed flush from one wrote its stale copy over what the other had just recorded (a
+        "Download & open" lost the chapter from downloaded_books). With one table there is nothing to race.
+        Every saved key is read back, not only those with a default: sleep_screen_restore, series_library,
+        home_dismissed and the updater's own were written but never read (2026-12-12 audit).
+    --]]
+    if type(Plugin._shared_settings) == "table" then
+        self.settings_file = Plugin._shared_settings_file
+        self.settings = Plugin._shared_settings
+        require("uchi/sidecar").doc_defaults = function(book)
+            return self:docDefaults(book and book.seriesId)
+        end
+        return
+    end
     local path = DataStorage:getSettingsDir() .. "/kouchiyomi.lua"
     self.settings_file = LuaSettings:open(path)
     self.settings = {}
+    for k, v in pairs(self.settings_file.data or {}) do self.settings[k] = v end
     for k, v in pairs(DEFAULT_SETTINGS) do
-        local saved = self.settings_file:readSetting(k)
-        if saved ~= nil then self.settings[k] = saved else self.settings[k] = v end
+        if self.settings[k] == nil then self.settings[k] = v end
     end
+    Plugin._shared_settings = self.settings
+    Plugin._shared_settings_file = self.settings_file
 
     -- 0.12.2 turned reconcile-on-connect off by default (it was a blocking request per downloaded chapter
     -- on every Wi-Fi connect). Saved settings carry the old default, so flip it once.
@@ -392,6 +410,12 @@ end
 function Plugin:saveSettings(immediate)
     if not self.settings_file then return end
     for k, v in pairs(self.settings) do self.settings_file:saveSetting(k, v) end
+    -- A setting cleared to nil is cleared in the file too, or loadSettings would bring it back.
+    local stale
+    for k in pairs(self.settings_file.data or {}) do
+        if self.settings[k] == nil then stale = stale or {}; table.insert(stale, k) end
+    end
+    for _i, k in ipairs(stale or {}) do self.settings_file:delSetting(k) end
     if immediate then
         Plugin._flush_pending = nil
         pcall(function() self.settings_file:flush() end)
@@ -400,10 +424,12 @@ function Plugin:saveSettings(immediate)
     -- On the class: one pending flush per reader, not per document.
     if Plugin._flush_pending then return end
     Plugin._flush_pending = true
+    local file = self.settings_file
     UIManager:scheduleIn(2, function()
         if not Plugin._flush_pending then return end
         Plugin._flush_pending = nil
-        pcall(function() self.settings_file:flush() end)
+        -- The one shared file (see loadSettings), whichever instance asked.
+        pcall(function() (Plugin._shared_settings_file or file):flush() end)
     end)
 end
 
@@ -703,6 +729,10 @@ function Plugin:onReaderReady()
     self.is_active = true
     self.current_book_id = filepath and self.sync:getOrMatchBook(filepath) or nil
     self.last_pushed_page = ui and ui.view and ui.view.state and ui.view.state.page or 1
+    -- Where this chapter opened, or where the plugin itself last put it: until the reader turns away from
+    -- here, a push on close or sleep would only repeat what is known and could overwrite a newer page the
+    -- phone wrote (or mark read a chapter left on its last page under a streamed one, 2026-12-11).
+    Sync.setBaseline(self, self.last_pushed_page)
     self.last_end_of_chapter = nil
     self.last_start_of_chapter = nil
     local NetworkMgr = require("ui/network/manager")
@@ -761,15 +791,13 @@ function Plugin:onReaderReady()
     -- where Uchiyomi left off. Claimed before anything can return early, so a
     -- request never leaks into the document opened after this one -- and on the
     -- class, because the instance that made it is gone by the time we run.
-    local goto_page = self.pending_goto_page or Sync.pending_goto_page
-    self.pending_goto_page = nil
-    Sync.pending_goto_page = nil
-    if Sync.pending_goto_last then
-        Sync.pending_goto_last = nil
+    local goto_page = Sync.claimGoto(filepath)
+    if goto_page == "last" then
         local last = ui.document and ui.document.getPageCount and ui.document:getPageCount()
-        if last and last > 0 then goto_page = last end
+        goto_page = (last and last > 0) and last or nil
     end
     if goto_page then
+        Sync.setBaseline(self, goto_page)
         UIManager:nextTick(function()
             local Event = require("ui/event")
             UIManager:broadcastEvent(Event:new("GotoPage", goto_page))
@@ -1062,6 +1090,7 @@ end
 
 function Plugin:_push()
     if not self.is_active or not self.current_book_id or not self.ui or not self.ui.document then return end
+    if not Sync.movedSinceBaseline(self) then return end
     self.sync:pushProgressForDocument(self.ui)
 end
 

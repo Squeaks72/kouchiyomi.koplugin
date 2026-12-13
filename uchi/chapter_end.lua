@@ -55,7 +55,8 @@ function ChapterEnd.show(opts)
     end
     if opts.note and opts.note ~= "" then table.insert(lines, opts.note) end
 
-    local dialog = ButtonDialog:new{ title = table.concat(lines, "\n"), buttons = opts.buttons }
+    local dialog = ButtonDialog:new{ title = table.concat(lines, "\n"), buttons = opts.buttons,
+        tap_close_callback = opts.on_dismiss }
 
     -- Cover of the next chapter, else of the series, when one is cached.
     pcall(function()

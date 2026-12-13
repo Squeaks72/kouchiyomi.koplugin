@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.38.0 — 2026-12-12
+From a full audit of the plugin. This release is about not losing or corrupting anything.
+- **A streamed chapter never opens on top of another chapter any more.** The reader goes back to the home screen
+  first. The chapter left underneath used to stay alive: closing the stream showed it (often on its last page, so the
+  next tap moved that series on), and its sleep and Wi-Fi handling kept pushing its progress and opening its
+  catch-up. Closing a streamed chapter now lands on the home screen.
+- **Bookmarks are no longer deleted by mistake.** The merge read Uchiyomi's bookmark list as complete, but the server
+  caps it at 500 and hides 18+ marks unless asked; marks missing from it were removed from the device. Bookmarks are
+  now asked for per series, and a list that may be cut short never removes anything. A chapter downloaded again
+  starts from the server's marks instead of sending deletes for the old file's.
+- **Progress only reports reading you did.** Closing a chapter or putting the Kobo to sleep sent its page even when
+  nothing had been turned since it opened, which could overwrite a newer page from the phone, or mark read a chapter
+  left on its last page. A chapter once finished in KOReader is no longer sent as "read, last page" on every push,
+  and marking it unread on the phone now sticks on the Kobo too.
+- **"Open at page N" belongs to one file.** A page asked for (a bookmark, the previous chapter's last page) could
+  wait and land on whatever opened next, even a novel. Tapping a bookmark in the chapter already open just turns to it.
+- **Settings that were saved but never read back now load** (the sleep-screen stash after a crash in an 18+ chapter,
+  Keep reading removals, the library cache, the updater's records). All plugin instances share one settings table, so
+  a delayed save from the file manager can no longer overwrite what the reader just recorded.
+- **Background lookups no longer clear "+N new".** Looking a series up for a download or an 18+ check marked its new
+  chapters as seen on the server; only opening the series does now.
+- Offline progress: one request per chapter instead of two, and a chapter the server no longer has is dropped
+  instead of retried on every fifth page turn forever.
+- A download that cannot be moved into place is reported as failed, not recorded as on the device.
+- Streaming: no answer from the server at the end of a chapter is no longer "the last chapter" (the next chapter
+  read-ahead already knows is offered); closing on the last page leaves instead of opening the next chapter; tapping
+  outside the chapter-end card no longer leaves forward turns dead; no cover is saved to disk from a streamed chapter.
+
 ## 0.37.1 — 2026-12-11
 - **Fixed: opening a streamed chapter could land you in a different series** (tapping Rosen Garten Saga "opened"
   Dorohedoro). A swipe down, or any multi-finger swipe, closed the streamed chapter and showed the chapter open in

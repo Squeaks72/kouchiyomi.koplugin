@@ -429,6 +429,13 @@ function UchiyomiAPI:get_series(series_id)
     return self:request("/api/series/" .. escape(series_id))
 end
 
+--- The series without the side effect: GET /api/series/:id marks its new chapters as seen ("+3 new" gone on every
+-- device), which is right when Tim opens the series and wrong for the plugin's own bookkeeping (a download, an 18+
+-- check). The Komga-compatible DTO has the title, library, age rating, summary and genres those need.
+function UchiyomiAPI:get_series_quiet(series_id)
+    return self:request("/api/v1/series/" .. escape(series_id))
+end
+
 --- Chapters of a series in reading order, paged. Each book carries readProgress.
 function UchiyomiAPI:get_series_books(series_id, page, size, sort)
     local path = "/api/series/" .. escape(series_id) .. "/books?page=" .. tostring(page or 0) .. "&size=" .. tostring(size or 40)
@@ -801,9 +808,15 @@ end
 
 --- All of the caller's page bookmarks:
 -- { content = { { book_id=, series_id=, page=, note=, created_at=, book_title=, number=, series_title= } } }
-function UchiyomiAPI:get_bookmarks()
+-- The listing is capped at 500 rows (newest first) and hides 18+ unless adult=1, so it is not "every bookmark";
+-- with a series id it is that series' marks, asked for by id, so 18+ is included (adult=1, nothing is displayed).
+function UchiyomiAPI:get_bookmarks(series_id)
+    if series_id and series_id ~= "" then
+        return self:request("/api/bookmarks?adult=1&seriesId=" .. escape(series_id))
+    end
     return self:request(self:listing("/api/bookmarks"))
 end
+UchiyomiAPI.BOOKMARKS_CAP = 500
 
 function UchiyomiAPI:add_bookmark(book_id, page)
     return self:request("/api/bookmarks/" .. escape(book_id) .. "/" .. tostring(page), "PUT")

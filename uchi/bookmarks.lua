@@ -108,16 +108,20 @@ end
 -- Server side
 -- ---------------------------------------------------------------------------
 
---- All server bookmarks grouped by book id: { [book_id] = { [page] = true } }, or nil.
-function Bookmarks:fetchServerBookmarks()
+--- Server bookmarks grouped by book id: { [book_id] = { [page] = true } }, complete; or nil.
+-- With a series id, that series' marks (all of them, 18+ included); without, the account-wide listing, which the
+-- server caps (newest first) and filters, so `complete` is false when it may be missing marks. A merge must not
+-- read "not in an incomplete answer" as "deleted on the server": that removed real bookmarks from the device.
+function Bookmarks:fetchServerBookmarks(series_id)
     if not self.plugin.api then return nil end
-    local res, err = self.plugin.api:get_bookmarks()
+    local res, err = self.plugin.api:get_bookmarks(series_id)
     if type(res) ~= "table" then
         logger.warn("kouchiyomi: could not fetch bookmarks:", tostring(err))
         return nil
     end
+    local rows = res.content or res
     local out = {}
-    for _i, bm in ipairs(res.content or res) do
+    for _i, bm in ipairs(rows) do
         local bid = bm.book_id or bm.bookId
         local page = tonumber(bm.page)
         if bid and page then
@@ -125,7 +129,20 @@ function Bookmarks:fetchServerBookmarks()
             out[bid][page] = true
         end
     end
-    return out
+    local cap = self.plugin.api.BOOKMARKS_CAP or 500
+    local complete = (series_id ~= nil and series_id ~= "" and #rows < cap)
+        or (not series_id and #rows < cap and self.plugin.api.reveal_all == true)
+    return out, complete
+end
+
+--- Forget what was last agreed for a chapter: its file is new (downloaded again), so its marks start from the
+-- server's, and a mark missing from the new file is not a deletion to send.
+function Bookmarks:forgetChapter(book_id)
+    local snaps = self.plugin.settings.bookmark_snapshots
+    if snaps and book_id and snaps[tostring(book_id)] ~= nil then
+        snaps[tostring(book_id)] = nil
+        self.plugin:saveSettings()
+    end
 end
 
 function Bookmarks:_serverOp(book_id, page, op)
@@ -209,7 +226,8 @@ function Bookmarks:syncOpenDocument(ui, is_manual)
         return false
     end
     self:flushOffline()
-    local all = self:fetchServerBookmarks()
+    local series_id = self.plugin.sync:getOfflineBookInfo(filepath).series_id
+    local all, complete = self:fetchServerBookmarks(series_id)
     if not all then return false end
     local S = all[book_id] or {}
     local L = self:localPagesFromOpenDoc(ui)
@@ -218,7 +236,7 @@ function Bookmarks:syncOpenDocument(ui, is_manual)
     for page in pairs(L) do
         if not S[page] then
             if P[page] then
-                self:_removeLocalOpen(ui, page); removed_local = removed_local + 1
+                if complete then self:_removeLocalOpen(ui, page); removed_local = removed_local + 1 end
             else
                 if self:_serverOp(book_id, page, "add") then added_remote = added_remote + 1 end
             end
@@ -267,13 +285,14 @@ end
 
 --- Three-way merge for a downloaded chapter that is not open. Returns true if
 -- the sidecar changed.
-function Bookmarks:syncClosedDocument(filepath, book_id, server_set)
+function Bookmarks:syncClosedDocument(filepath, book_id, server_set, complete)
     local L = Sidecar.readLocalBookmarks(filepath) or {}
     local P = self:_snapshot(book_id)
     local to_add_local, to_del_local = {}, {}
     for page in pairs(L) do
         if not server_set[page] then
-            if P[page] then table.insert(to_del_local, page)
+            if P[page] then
+                if complete then table.insert(to_del_local, page) end
             else self:_serverOp(book_id, page, "add") end
         end
     end

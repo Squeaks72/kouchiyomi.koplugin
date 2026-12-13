@@ -6,8 +6,8 @@
       * progress pushed to Uchiyomi as you turn pages (debounced) and on close
       * the next page prefetched in the background
       * turning past the last page marks the chapter read on Uchiyomi and
-        offers the next chapter (also offered when the viewer is closed on
-        the last page)
+        offers the next chapter (closing on the last page marks it read and
+        leaves)
 
     Bookmarks are not available while streaming: ImageViewer is not a
     document, so KOReader has nothing to attach them to. Download the chapter
@@ -353,12 +353,8 @@ function Stream:onStartReached(viewer)
     -- starting at its last page (Stream:open clamps to the real page count).
     local path = sync:getBookLocalPath(prev, prev.seriesTitle)
     if path and require("uchi/sync").usableChapter(path, true) then
-        local Sync = require("uchi/sync")
-        Sync.pending_goto_last = true
         if not viewer._closed then viewer:onClose() end
-        UIManager:nextTick(function()
-            require("apps/filemanager/filemanagerutil").openFile(self.plugin.ui, path)
-        end)
+        require("uchi/sync").openAt(self.plugin.ui, path, "last")
         return
     end
     if not viewer._closed then viewer:onClose() end
@@ -379,10 +375,8 @@ function Stream:onViewerClose(viewer)
         if bb.free then pcall(bb.free, bb) end
         viewer._cache[k] = nil
     end
-    if n + ((viewer.st and viewer.st.consumed[n]) or 1) > viewer.page_count and viewer.page_count > 0
-        and not viewer._end_prompted then
-        UIManager:nextTick(function() self:promptNext(viewer.book) end)
-    end
+    -- Closing on the last page is leaving: the push above already says the chapter is read. It used to bring up
+    -- the chapter-end card, which with auto-advance on opened the next chapter in answer to Back or Close.
 end
 
 --- The chapter-end dialog for a streamed chapter. `viewer` is the open
@@ -394,6 +388,13 @@ function Stream:promptNext(book, viewer)
     local sync = self.plugin.sync
     local lfs = require("libs/libkoreader-lfs")
     local nxt, err, code = sync:cacheNextChapterFor(book.id)
+    if not nxt and code == nil then
+        -- No answer at all (Wi-Fi asleep, a timeout) is not "no next chapter": what read-ahead learned earlier
+        -- still says which one it is. It used to read as the end of the series -- and in a shuffle read, as
+        -- the cue to jump to another series.
+        local cached = (self.plugin.settings.next_chapter_cache or {})[tostring(book.id)]
+        if type(cached) == "table" and cached.id then nxt = cached end
+    end
     local state, note, local_path
     if nxt then
         local_path = sync:getBookLocalPath(nxt, nxt.seriesTitle)
@@ -404,9 +405,13 @@ function Stream:promptNext(book, viewer)
         else
             state = "missing"
         end
-        pcall(function() self.plugin.cache:cacheThumbnail("book", nxt.id, nxt.artVersion) end)
-    elseif code == 404 or code == nil then
+        -- No cover is written to disk from here: a streamed chapter is normally an 18+ one, which leaves no trace.
+        -- The end card shows a cover only when one is already cached.
+    elseif code == 404 then
         state = "last"
+    elseif code == nil then
+        state = "unknown"
+        note = _("Could not reach Uchiyomi.")
     else
         state = "unknown"
         note = T(_("Uchiyomi did not answer (%1)."), tostring(err))
@@ -476,6 +481,8 @@ function Stream:promptNext(book, viewer)
 
     dialog = ChapterEnd.show{
         plugin = self.plugin, current = book, next_book = nxt, state = state, note = note, buttons = buttons,
+        -- Dismissed by a tap outside it: the next turn forward asks again (it used to do nothing, ever).
+        on_dismiss = function() if viewer then viewer._end_prompted = false end end,
     }
 end
 
@@ -485,6 +492,31 @@ function Stream:open(book, start_page)
     local T = self.plugin.i18n.T
     if not self.plugin.api then
         self.plugin:notify(_("Uchiyomi is not configured."), "error")
+        return
+    end
+    --[[
+        Never over an open document. A streamed chapter is a viewer, not a document, and it used to sit on top of
+        whatever chapter the reader had open, which stayed alive underneath: a stray close showed that chapter
+        (on its last page, the next tap went on to ITS next chapter -- Rosen Garten Saga "opening" Dorohedoro,
+        2026-12-11), its sleep and Wi-Fi handlers pushed its progress and opened its catch-up, a rotation
+        re-laid it out, and a page request meant for it waited for the next document. Leave the reader first
+        (KOReader's own Home: it saves the chapter and shows the file manager), then stream from there.
+    --]]
+    local RUI = package.loaded["apps/reader/readerui"]
+    local reader = RUI and RUI.instance
+    if reader and reader.document and not Stream._leaving_reader then
+        Stream._leaving_reader = true
+        UIManager:nextTick(function()
+            local ok, err = pcall(reader.onHome, reader)
+            if not ok then logger.warn("kouchiyomi: leaving the reader to stream failed:", tostring(err)) end
+            -- The file manager's own plugin instance is the live one now; the reader's has gone with it.
+            UIManager:scheduleIn(0.2, function()
+                Stream._leaving_reader = nil
+                local live = require("uchi/sync").live
+                local stream = (live and live.stream) or self
+                stream:open(book, start_page)
+            end)
+        end)
         return
     end
     local NetworkMgr = require("ui/network/manager")

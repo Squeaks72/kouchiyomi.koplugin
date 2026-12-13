@@ -27,7 +27,7 @@ local function server(names, opds, joined_off)
     package.loaded["uchi/zip"] = { open = function() return {
         add = function(_z, name, bytes) table.insert(zip.files, { name = name, bytes = bytes }) end,
         close = function() return true end, abort = function() end,
-    } end }
+    } end, verify = function() return true end }
     local api = API:new("http://stub", { api_token = "uy_stub", username = opds and "u" or nil, opds_token = opds and "t" or nil,
                                          settings = { join_split_spreads = not joined_off } })
     api.asked, api.opds_used = {}, false

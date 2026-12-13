@@ -1006,8 +1006,7 @@ function UchiBrowser:_openLocal(path, goto_page)
         UIManager:close(self)
         -- On the class: opening the file builds a new plugin instance, so a
         -- field on this one would never be read.
-        if goto_page then require("uchi/sync").pending_goto_page = goto_page end
-        require("apps/filemanager/filemanagerutil").openFile(ui, path)
+        require("uchi/sync").openAt(ui, path, goto_page)
     end)
 end
 
@@ -1171,7 +1170,7 @@ function UchiBrowser:_markKeepReadingEntryRead(entry, book)
     local series_id = book.seriesId or book.series_id
     local next_book = nil
     if series_id and self.plugin.api then
-        local series = self.plugin.api:get_series(series_id)
+        local series = self.plugin.api:get_series_quiet(series_id)
         if type(series) == "table" then
             next_book = self.plugin.sync:getNextUnreadBook(series)
         end

@@ -30,6 +30,7 @@ local function fake_plugin(libraries, series_by_id)
     p.api = {
         get_libraries = function(_self) p.calls = p.calls + 1; return libraries end,
         get_series = function(_self, id) p.calls = p.calls + 1; return (series_by_id or {})[tostring(id)] end,
+        get_series_quiet = function(_self, id) p.calls = p.calls + 1; return (series_by_id or {})[tostring(id)] end,
     }
     return p
 end

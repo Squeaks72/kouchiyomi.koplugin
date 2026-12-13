@@ -141,7 +141,7 @@ function Adult.inAdultLibrary(plugin, series_id, series, offline_only)
         lib = (s.series_library or {})[sid]
     end
     if not lib and not offline_only and plugin.api then
-        local got = plugin.api:get_series(sid)
+        local got = plugin.api:get_series_quiet(sid)
         if type(got) == "table" and got.libraryId then return Adult.inAdultLibrary(plugin, sid, got, true) end
     end
     if not lib then return nil end
@@ -165,7 +165,7 @@ function Adult.isBook(plugin, book, series)
     local known = Adult.knownSeries(plugin, series_id)
     if known ~= nil then return known end
     if not series_id or not plugin.api then return nil end
-    local s = plugin.api:get_series(series_id)
+    local s = plugin.api:get_series_quiet(series_id)
     if type(s) ~= "table" then return nil end
     return Adult.isSeries(plugin, s)
 end
@@ -188,7 +188,7 @@ function Adult.isPath(plugin, filepath, offline_only)
     local known = Adult.knownSeries(plugin, sid)
     if known ~= nil then return known end
     if offline_only or not plugin.api then return nil end
-    local s = plugin.api:get_series(sid)
+    local s = plugin.api:get_series_quiet(sid)
     if type(s) ~= "table" then return nil end
     return Adult.isSeries(plugin, s)
 end

@@ -26,6 +26,8 @@ package.preload["uchi/sidecar"] = function() return {
     readLocalProgress = function(path) return local_pages[path] and { page = local_pages[path] } or nil end,
 } end
 local SyncClass = {}
+SyncClass.usableChapter = function(p) return SyncClass.has_file and SyncClass.has_file(p) end
+SyncClass.requestGoto = function(_path, page) SyncClass.pending_goto_page = page end
 package.preload["uchi/sync"] = function() return SyncClass end
 package.preload["uchi/adult"] = function() return {
     knownSeries = function(p, id) return (p.settings.adult_series_cache or {})[id] end,
@@ -35,6 +37,7 @@ package.preload["uchi/cache"] = function() return {
     existingCoverPath = function(kind, id) return covers[kind .. "_" .. tostring(id)] end,
 } end
 local local_files = {}
+SyncClass.has_file = function(p) return local_files[p] end
 package.preload["libs/libkoreader-lfs"] = function() return {
     attributes = function(path) return local_files[path] and "file" or nil end,
 } end

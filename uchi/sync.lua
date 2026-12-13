@@ -32,6 +32,62 @@ Sync.live = nil   -- the most recently created plugin instance
 -- whatever number that is" form.
 Sync.pending_goto_page = nil
 Sync.pending_goto_last = nil
+Sync.pending_goto_path = nil
+Sync.pending_goto_ts = nil
+
+--[[
+    "Open this file at page N" (or at its last page). On the class, because the instance that asks is gone by the
+    time the document is ready. Tied to the file and good for a minute: opening the document that is already open
+    does nothing in KOReader, so an unclaimed request used to wait for whatever opened next -- a novel jumping to
+    page 40, an unrelated chapter landing on its last page and being marked read (2026-12-12 audit).
+--]]
+function Sync.requestGoto(path, page)
+    Sync.pending_goto_page = page ~= "last" and page or nil
+    Sync.pending_goto_last = page == "last" or nil
+    Sync.pending_goto_path = path
+    Sync.pending_goto_ts = os.time()
+end
+
+--- The request for `path`, if there is one: a page number, "last", or nil. Clears it either way.
+function Sync.claimGoto(path)
+    local page = Sync.pending_goto_last and "last" or Sync.pending_goto_page
+    local for_path, ts = Sync.pending_goto_path, Sync.pending_goto_ts
+    Sync.pending_goto_page, Sync.pending_goto_last, Sync.pending_goto_path, Sync.pending_goto_ts = nil, nil, nil, nil
+    if page == nil then return nil end
+    if for_path and path and for_path ~= path then return nil end
+    if ts and os.time() - ts > 60 then return nil end
+    return page
+end
+
+--- The page the reader is known to be on without having read anything: where the chapter opened, or where the
+-- plugin moved it (a goto, a silent pull). Pushes on close/sleep only report reading done after it.
+function Sync.setBaseline(plugin, page)
+    plugin.position_baseline = tonumber(page)
+end
+
+function Sync.movedSinceBaseline(plugin)
+    local base = plugin.position_baseline
+    if base == nil then return true end
+    local ui = plugin.ui
+    local cur = ui and ui.view and ui.view.state and ui.view.state.page
+    return cur ~= nil and cur ~= base
+end
+
+--- Open a downloaded chapter, at a page or "last". The chapter already open just turns to that page.
+function Sync.openAt(ui, path, page)
+    local RUI = package.loaded["apps/reader/readerui"]
+    local open = RUI and RUI.instance and RUI.instance.document and RUI.instance.document.file
+    if open and open == path and page then
+        local target = page
+        if page == "last" then target = RUI.instance.document:getPageCount() end
+        UIManager:broadcastEvent(require("ui/event"):new("GotoPage", target))
+        return
+    end
+    if page then Sync.requestGoto(path, page) end
+    UIManager:nextTick(function()
+        require("apps/filemanager/filemanagerutil").openFile(ui, path)
+    end)
+end
 -- book_id -> target book_id the reader said no to, for as long as the reader
 -- runs, so a declined catch-up is not asked again on the next open.
 Sync.catchup_declined = {}
@@ -291,12 +347,23 @@ local function page_count(ui)
         or current_page(ui)
 end
 
-function Sync:isDocMarkedComplete(ui)
+function Sync:isDocMarkedComplete(ui, status_only)
     if not ui or not ui.doc_settings then return false end
     local summary = ui.doc_settings:readSetting("summary")
     if type(summary) == "table" and summary.status == "complete" then return true end
+    if status_only then return false end
     local pct = ui.doc_settings:readSetting("percent_finished")
     return type(pct) == "number" and pct >= 1
+end
+
+function Sync:markOpenDocUnread(ui)
+    if not ui or not ui.doc_settings then return end
+    local summary = ui.doc_settings:readSetting("summary")
+    if type(summary) == "table" and summary.status == "complete" then
+        summary.status = "reading"
+        summary.modified = os.date("%Y-%m-%d", os.time())
+        ui.doc_settings:saveSetting("summary", summary)
+    end
 end
 
 function Sync:markOpenDocComplete(ui)
@@ -365,6 +432,12 @@ function Sync:pullProgress(ui, is_manual, prefetched)
         if progress.completed then
             self:markOpenDocComplete(ui)
             if remote == 0 then remote = total end
+        elseif self:isDocMarkedComplete(ui, true)
+            and not (self.plugin.settings.offline_progress_buffer or {})[tostring(book_id)] then
+            -- Uchiyomi keeps "read" once set, so "not read" there means it was marked unread (or never finished
+            -- there and nothing of ours is waiting to say otherwise): the device follows, or its next push
+            -- would mark it read again.
+            self:markOpenDocUnread(ui)
         end
         if remote <= 0 or remote == cur then
             if is_manual then self.plugin:notify(_("Already at the server position."), "info") end
@@ -385,12 +458,14 @@ function Sync:pullProgress(ui, is_manual, prefetched)
         if strategy == "silent" then
             UIManager:broadcastEvent(Event:new("GotoPage", remote))
             self.plugin.last_pushed_page = remote
+            Sync.setBaseline(self.plugin, remote)
             -- As BookOrbit does after following the server silently: say where the page went.
             require("uchi/progress_sheet").toast(self.plugin, T(_("Now at page %1, from Uchiyomi"), remote))
         else
             local function jump()
                 UIManager:broadcastEvent(Event:new("GotoPage", remote))
                 self.plugin.last_pushed_page = remote
+                Sync.setBaseline(self.plugin, remote)
                 require("uchi/progress_sheet").toast(self.plugin, T(_("Now at page %1"), remote))
             end
             if Sync.pull_dialog and UIManager:isWidgetShown(Sync.pull_dialog) then return true end
@@ -572,10 +647,7 @@ function Sync:promptSeriesCatchUp(ui, is_manual, current_book)
     local function open_at(path)
         -- On the class, not the instance: the plugin is re-created with the new
         -- document, so an instance field would not survive the open.
-        Sync.pending_goto_page = page
-        UIManager:nextTick(function()
-            require("apps/filemanager/filemanagerutil").openFile(ui, path)
-        end)
+        Sync.openAt(ui, path, page)
     end
     local function go()
         if on_device then
@@ -754,32 +826,35 @@ function Sync:flushOfflineProgress(is_manual)
         end
         return
     end
-    local flushed, failed, superseded = 0, 0, 0
+    -- One PUT per chapter, stamped with when it was read: Uchiyomi lets a write move the page only when it is
+    -- at least as recent as what it has (lib/progress.ts), and keeps "read" once set, so asking first (a GET
+    -- each, which this used to do) decided nothing the server does not already decide.
+    local flushed, failed, dropped = 0, 0, 0
     for book_id, entry in pairs(buf) do
-        local server = self.plugin.api:get_read_progress(book_id)
-        if not self:_offlineEntryIsAhead(entry, server) then
-            if type(server) == "table" and server.completed then self:markLocalBookComplete(book_id) end
+        local ok, err, code = self.plugin.api:put_progress(book_id, entry.page, entry.completed, false,
+            tonumber(entry.ts) and entry.ts * 1000 or nil)
+        if ok then
             buf[book_id] = nil
-            superseded = superseded + 1
+            flushed = flushed + 1
+        elseif code == 404 or code == 400 then
+            -- The chapter is gone from the server (or the entry is unusable): retrying it on every fifth page
+            -- turn, forever, is all keeping it would do.
+            buf[book_id] = nil
+            dropped = dropped + 1
+            logger.warn("kouchiyomi: offline progress dropped for", tostring(book_id), tostring(err))
         else
-            local ok, err = self.plugin.api:put_progress(book_id, entry.page, entry.completed, false,
-                tonumber(entry.ts) and entry.ts * 1000 or nil)
-            if ok then
-                buf[book_id] = nil
-                flushed = flushed + 1
-            else
-                failed = failed + 1
-                logger.warn("kouchiyomi: offline flush failed for", tostring(book_id), tostring(err))
-            end
+            failed = failed + 1
+            logger.warn("kouchiyomi: offline flush failed for", tostring(book_id), tostring(err))
+            -- The server is not answering: the rest would only wait out their own timeouts.
+            if not code then break end
         end
     end
     self.plugin.settings.offline_progress_buffer = buf
     self.plugin:saveSettings()
     if is_manual or flushed > 0 then
-        if failed > 0 then
-            self.plugin:notify(T(_("Synced %1 chapter(s); %2 still pending."), flushed, failed), "error")
-        elseif flushed == 0 and superseded > 0 then
-            self.plugin:notify(T(_("Uchiyomi was already ahead for %1 chapter(s)."), superseded), "info")
+        local pending = self:countOfflineBuffer()
+        if pending > 0 then
+            self.plugin:notify(T(_("Synced %1 chapter(s); %2 still pending."), flushed, pending), "error")
         else
             self.plugin:notify(T(_("Synced offline progress for %1 chapter(s)."), flushed), "info")
         end
@@ -805,8 +880,10 @@ function Sync:pushProgressForDocument(ui)
     local total = page_count(ui)
     -- The last page may be the second of a pair on a landscape screen: it has been seen.
     local completed = cur + require("uchi/dualpage").extraPages(self.plugin) >= total
-    if not completed and self:isDocMarkedComplete(ui) then
-        cur = total
+    -- Marked finished in KOReader by hand: say so, at the page actually reached. Not percent_finished (any
+    -- chapter once seen to its end) and not the last page: that re-marked chapters read after Tim marked them
+    -- unread elsewhere, and pinned a re-read's page to the end. The server keeps "completed" anyway.
+    if not completed and self:isDocMarkedComplete(ui, true) then
         completed = true
     end
     local NetworkMgr = require("ui/network/manager")
@@ -884,9 +961,15 @@ function Sync:reconcileDownloaded(is_manual)
                     end
                 end
                 if self.plugin.bookmarks and self.plugin.settings.sync_bookmarks then
-                    server_bookmarks = server_bookmarks or self.plugin.bookmarks:fetchServerBookmarks()
-                    if server_bookmarks then
-                        if self.plugin.bookmarks:syncClosedDocument(info.path, info.book_id, server_bookmarks[info.book_id] or {}) then
+                    local sid = info.series_id or book.seriesId
+                    server_bookmarks = server_bookmarks or {}
+                    if sid and server_bookmarks[sid] == nil then
+                        local all, complete = self.plugin.bookmarks:fetchServerBookmarks(sid)
+                        server_bookmarks[sid] = all and { all = all, complete = complete } or false
+                    end
+                    local got = sid and server_bookmarks[sid]
+                    if got then
+                        if self.plugin.bookmarks:syncClosedDocument(info.path, info.book_id, got.all[info.book_id] or {}, got.complete) then
                             changed = changed + 1
                         end
                     end
@@ -1101,7 +1184,7 @@ function Sync:downloadBook(book, series_title, on_success, on_failure, series)
     local T = self.plugin.i18n.T
     series = series or book.__series
     if not series and self.plugin.api and book.seriesId then
-        local s = self.plugin.api:get_series(book.seriesId)
+        local s = self.plugin.api:get_series_quiet(book.seriesId)
         if type(s) == "table" then series = s; book.__series = s end
     end
     series_title = series_title or book.seriesTitle or (series and (series.name or (series.metadata and series.metadata.title)))
@@ -1135,7 +1218,10 @@ function Sync:downloadBook(book, series_title, on_success, on_failure, series)
         end, { no_join = book.__no_join })
         UIManager:close(msg)
         if ok then
-            self:_finishDownload(book, series_title, series, local_path, tmp_path, false)
+            if self:_finishDownload(book, series_title, series, local_path, tmp_path, false) == false then
+                if on_failure then UIManager:nextTick(function() on_failure("could not save the file") end) end
+                return
+            end
             if on_success then UIManager:nextTick(function() on_success(local_path) end) end
         else
             os.remove(tmp_path)
@@ -1154,15 +1240,23 @@ function Sync:_finishDownload(book, series_title, series, local_path, tmp_path, 
     local T = self.plugin.i18n.T
     local final_dir = local_path:match("(.*)/[^/]+")
     if not series and self.plugin.api and book.seriesId then
-        local s = self.plugin.api:get_series(book.seriesId)
+        local s = self.plugin.api:get_series_quiet(book.seriesId)
         if type(s) == "table" then series = s end
+    end
+    -- The file first: recorded as downloaded before it was in place, a failed rename (FAT, a full card) left a
+    -- chapter the plugin believed it had and KOReader could not open.
+    local renamed, rename_err = os.rename(tmp_path, local_path)
+    if not renamed then
+        logger.warn("kouchiyomi: could not move the download into place:", tostring(rename_err), local_path)
+        pcall(os.remove, tmp_path)
+        if not quiet then self.plugin:notify(T(_("Download failed: %1"), tostring(rename_err)), "error") end
+        return false
     end
     self.plugin.settings.matched_books_cache[local_path] = book.id
     self.plugin.settings.downloaded_books = self.plugin.settings.downloaded_books or {}
     self.plugin.settings.downloaded_books[local_path] = os.time()
     self.plugin:saveSettings()
     pcall(Sidecar.saveBookMetadata, local_path, book, series_title, series)
-    os.rename(tmp_path, local_path)
     -- the rename and the sidecar folder are directory entries of their own; see Zip.sync_file
     require("uchi/zip").sync_dir(local_path)
     pcall(function() require("uchi/zip").sync_dir(local_path:gsub("%.[^./]+$", "") .. ".sdr/x") end)
@@ -1175,8 +1269,10 @@ function Sync:_finishDownload(book, series_title, series, local_path, tmp_path, 
             Sidecar.writeLocalProgress(local_path, rp.page, total, rp.completed)
         end
         if self.plugin.bookmarks and self.plugin.settings.sync_bookmarks then
-            local all = self.plugin.bookmarks:fetchServerBookmarks()
-            if all then self.plugin.bookmarks:syncClosedDocument(local_path, book.id, all[book.id] or {}) end
+            -- A new file: whatever was agreed with the old one (deleted after reading) no longer describes it.
+            self.plugin.bookmarks:forgetChapter(book.id)
+            local all, complete = self.plugin.bookmarks:fetchServerBookmarks(book.seriesId)
+            if all then self.plugin.bookmarks:syncClosedDocument(local_path, book.id, all[book.id] or {}, complete) end
         end
     end)
     self:downloadSeriesCoverIfMissing(book, final_dir, series_title)
@@ -1861,10 +1957,7 @@ function Sync:openPreviousChapter(ui)
         if p then
             -- On the class, not the instance: the plugin is re-created with the new
             -- document, so an instance field would not survive the open.
-            Sync.pending_goto_last = true
-            UIManager:nextTick(function()
-                require("apps/filemanager/filemanagerutil").openFile(ui, p)
-            end)
+            Sync.openAt(ui, p, "last")
             return true
         end
     end
@@ -1896,10 +1989,7 @@ function Sync:openPreviousChapter(ui)
     local function open_at_end(path)
         -- On the class, not the instance: the plugin is re-created with the new
         -- document, so an instance field would not survive the open.
-        Sync.pending_goto_last = true
-        UIManager:nextTick(function()
-            require("apps/filemanager/filemanagerutil").openFile(ui, path)
-        end)
+        Sync.openAt(ui, path, "last")
     end
     if local_path and Sync.usableChapter(local_path, true) then
         open_at_end(local_path)
@@ -1995,7 +2085,7 @@ function Sync:sweepAdultDownloads(is_manual)
             if info.series_id then
                 verdict = Adult.knownSeries(self.plugin, info.series_id)
                 if verdict == nil then
-                    local series = self.plugin.api:get_series(info.series_id)
+                    local series = self.plugin.api:get_series_quiet(info.series_id)
                     if type(series) == "table" then verdict = Adult.isSeries(self.plugin, series) end
                 end
             end

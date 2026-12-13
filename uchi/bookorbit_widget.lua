@@ -366,7 +366,7 @@ local function open_chapter(plugin, menu, book)
     local lfs = require("libs/libkoreader-lfs")
     -- On the class: opening the file builds a new plugin instance, and this is what the card promised.
     local function open_file(path, page)
-        require("uchi/sync").pending_goto_page = page
+        require("uchi/sync").requestGoto(path, page)
         menu:openDownloadedFile(path)
     end
     local function download()

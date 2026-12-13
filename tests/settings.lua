@@ -14,7 +14,8 @@
 local store = {}
 local LuaSettings = {}
 LuaSettings.__index = LuaSettings
-function LuaSettings:open() return setmetatable({}, LuaSettings) end
+function LuaSettings:open() return setmetatable({ data = store }, LuaSettings) end
+function LuaSettings:delSetting(k) store[k] = nil end
 function LuaSettings:readSetting(k) return store[k] end
 function LuaSettings:saveSetting(k, v) store[k] = v end
 function LuaSettings:has(k) return store[k] ~= nil end
@@ -45,7 +46,7 @@ local Plugin = dofile(plugin_dir .. "main.lua")
 local p = setmetatable({}, { __index = Plugin })
 
 -- 1. fresh install
-p:loadSettings()
+Plugin._shared_settings = nil; p:loadSettings()
 assert(p.settings.reading_direction == "rtl", "fresh install should default to RTL")
 assert(p:wantInverseReadingOrder() == true, "RTL means inverse_reading_order")
 local d = p:docDefaults()
@@ -59,19 +60,19 @@ assert(seeded({ seriesId = "anything" }).inverse_reading_order == true, "and it 
 
 -- 2. an install that had turned the old checkbox off keeps KOReader untouched
 store = { auto_reading_direction = false }
-p:loadSettings()
+Plugin._shared_settings = nil; p:loadSettings()
 assert(p.settings.reading_direction == "off", "legacy off -> off, got " .. tostring(p.settings.reading_direction))
 assert(p:wantInverseReadingOrder() == nil, "off has no direction to seed")
 assert(p:docDefaults().inverse_reading_order == nil, "and seeds none")
 
 -- 3. an install that had it on lands on the new RTL default
 store = { auto_reading_direction = true }
-p:loadSettings()
+Plugin._shared_settings = nil; p:loadSettings()
 assert(p.settings.reading_direction == "rtl", "legacy on -> rtl")
 
 -- 4. auto still follows the series, and says nothing when the server says WEBTOON
 store = { reading_direction = "auto" }
-p:loadSettings()
+Plugin._shared_settings = nil; p:loadSettings()
 assert(p:wantInverseReadingOrder("RIGHT_TO_LEFT") == true)
 assert(p:wantInverseReadingOrder("LEFT_TO_RIGHT") == false)
 assert(p:wantInverseReadingOrder("WEBTOON") == nil)
@@ -79,43 +80,43 @@ assert(p:wantInverseReadingOrder(nil) == nil)
 
 -- 5. the new chapter defaults map to KOReader's own keys
 store = { reading_direction = "ltr", chapter_view_mode = "page", chapter_page_crop = "none", chapter_dithering = "on" }
-p:loadSettings()
+Plugin._shared_settings = nil; p:loadSettings()
 d = p:docDefaults()
 assert(d.inverse_reading_order == false, "ltr")
 assert(d.kopt_page_scroll == 0, "page mode is kopt_page_scroll 0")
 assert(d.kopt_trim_page == 3, "no crop is trim_page 3")
 assert(d.kopt_hw_dithering == 1, "dithering on")
 store = { chapter_view_mode = "continuous", chapter_page_crop = "auto", chapter_dithering = "off" }
-p:loadSettings()
+Plugin._shared_settings = nil; p:loadSettings()
 d = p:docDefaults()
 assert(d.kopt_page_scroll == 1 and d.kopt_trim_page == 1 and d.kopt_hw_dithering == 0, "the other ends of each")
 
 -- 6. interface mirroring: "match" follows the page turning, and only when there is one to follow
 store = { reading_direction = "rtl", chapter_ui_mirror = "match" }
-p:loadSettings()
+Plugin._shared_settings = nil; p:loadSettings()
 assert(p:wantInvertUILayout() == true, "match + rtl mirrors")
 assert(p:docDefaults().invert_ui_layout == true, "and is seeded")
 store = { reading_direction = "ltr", chapter_ui_mirror = "match" }
-p:loadSettings()
+Plugin._shared_settings = nil; p:loadSettings()
 assert(p:wantInvertUILayout() == false, "match + ltr does not mirror")
 store = { reading_direction = "off", chapter_ui_mirror = "match" }
-p:loadSettings()
+Plugin._shared_settings = nil; p:loadSettings()
 assert(p:wantInvertUILayout() == nil, "nothing to match means nothing to say")
 assert(p:docDefaults().invert_ui_layout == nil, "and nothing seeded")
 store = { reading_direction = "auto", chapter_ui_mirror = "match" }
-p:loadSettings()
+Plugin._shared_settings = nil; p:loadSettings()
 assert(p:wantInvertUILayout("RIGHT_TO_LEFT") == true, "auto still resolves per series")
 assert(p:wantInvertUILayout("WEBTOON") == nil, "webtoon says nothing")
 store = { chapter_ui_mirror = "off" }
-p:loadSettings()
+Plugin._shared_settings = nil; p:loadSettings()
 assert(p:wantInvertUILayout() == false and p:docDefaults().invert_ui_layout == false, "never mirror is explicit")
 store = { chapter_ui_mirror = "leave" }
-p:loadSettings()
+Plugin._shared_settings = nil; p:loadSettings()
 assert(p:wantInvertUILayout() == nil, "leave alone")
 
 -- 7. auto view mode: seeded from what an earlier chapter of that series turned out to be
 store = { chapter_view_mode = "auto", long_strip_series = { webtoon = true, manga = false } }
-p:loadSettings()
+Plugin._shared_settings = nil; p:loadSettings()
 assert(p:docDefaults("webtoon").kopt_page_scroll == 1, "a known long-strip series scrolls")
 assert(p:docDefaults("manga").kopt_page_scroll == 0, "a known page series turns")
 assert(p:docDefaults("unseen").kopt_page_scroll == nil, "an unseen one says nothing")
@@ -144,7 +145,8 @@ assert(measure({}) == nil, "a document that cannot say says nothing")
 local Adult = require("uchi/adult")
 local libs_of = { a = "L1", x = "L2" }
 p.api = { get_series = function(_s, id) return libs_of[id] and { id = id, libraryId = libs_of[id] } or nil end }
-local function load(settings) store = settings; p:loadSettings(); p.settings.adult_libraries = { L2 = true }; p.settings.adult_libraries_at = os.time() end
+p.api.get_series_quiet = p.api.get_series
+local function load(settings) store = settings; Plugin._shared_settings = nil; p:loadSettings(); p.settings.adult_libraries = { L2 = true }; p.settings.adult_libraries_at = os.time() end
 local normal, hot = { seriesId = "a" }, { seriesId = "x" }
 load({ open_mode = "download" })
 assert(p:openModeFor(hot) == "stream", "18+ library streams while the rest downloads")

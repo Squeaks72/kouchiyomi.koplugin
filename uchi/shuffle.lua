@@ -189,7 +189,7 @@ function Shuffle.open(plugin, pick, how)
     local function open_file(path)
         land()
         -- A reread starts at page one whatever this device remembers about the file.
-        if pick.restart then Sync.pending_goto_page = 1 end
+        if pick.restart then Sync.requestGoto(path, 1) end
         if how.open_file then
             how.open_file(path)
         else
