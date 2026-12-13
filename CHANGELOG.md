@@ -5,7 +5,8 @@
   "Chapters: ...": follow the settings, always download, always stream, or ask every time. The choice beats both
   the "When tapping a chapter" setting and "Stream 18+ library chapters", so an 18+ series can be kept on the device
   (read-ahead included, and the "remove downloaded 18+ chapters" clean-up leaves it alone), and an ordinary one can
-  be streamed only. The 18+ privacy steps (history, statistics, sleep screen) still apply to it.
+  be streamed only. A downloaded 18+ chapter still gets the covered sleep screen and the statistics clean-up, but
+  it is a file on the device like any other, so it shows in KOReader's history and file browser.
 
 ## 0.40.0 — 2026-12-12
 Finding something to read, from the same audit.
